@@ -128,3 +128,16 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
   .cttl{font-size:14.5px;-webkit-line-clamp:2}
   .card{padding:9px}
 }
+
+/* 清晰度选择 */
+#lvSel{background:#26263a;color:#e5e7eb;border:0;border-radius:7px;
+  padding:6px 8px;font-size:12px;cursor:pointer;outline:none;
+  -webkit-appearance:none;appearance:none;text-align:center}
+#lvSel:focus{outline:1px solid #fbbf24}
+
+/* 历史记录时间 */
+.tm{color:#fbbf24;font-size:10.5px;opacity:.85}
+
+/* 播放器按钮组换行保护 */
+.pbtns{flex-wrap:nowrap;overflow:hidden}
+.ptitle{min-width:40px}

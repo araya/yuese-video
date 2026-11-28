@@ -1,45 +1,87 @@
-/* 月色视频 · v3
- * 新增: 封面图(AES 解密 + 缓存) / 分类区(AI 独立) / 严格分页
+/* 月色视频 · v4
+ * 功能: 访问密钥 / 封面图 / AI分类 / 分页 / 清晰度选择 / 线路切换(0,1,3) /
+ *       观看历史 / 时间显示 / 随机20条 / 搜索
  */
 const API = 'https://api.yueseglobal.com';
 const KEY_RESP = new TextEncoder().encode('LqzCOd16vnYhOHTz');
 const KEY_IMG = new TextEncoder().encode('yuese!niubia!666');
 const PAGE_SIZE = 50;
+const GATE_KEY = '666';
+const AVAILABLE_LINES = [0, 1, 3];      // 线路2 恒不可用，已剔除
 
+/* ================= 启动门禁 ================= */
+function gateCheck() {
+  const ok = localStorage.getItem('ys_gate') === GATE_KEY;
+  if (ok) return true;
+  document.documentElement.innerHTML =
+    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>需要访问密钥</title><style>'
+    + 'body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;'
+    + 'background:#0b0b14;font-family:system-ui,sans-serif;color:#e5e7eb}'
+    + '.box{width:86%;max-width:340px;text-align:center}'
+    + '.t{font-size:20px;font-weight:800;color:#fbbf24;margin-bottom:6px;letter-spacing:1px}'
+    + '.s{font-size:12px;color:#4b5563;margin-bottom:26px}'
+    + 'input{width:100%;background:#171726;border:1px solid #26263a;color:#e5e7eb;'
+    + 'border-radius:10px;padding:14px;font-size:18px;text-align:center;letter-spacing:6px;'
+    + 'outline:none;box-sizing:border-box}'
+    + 'input:focus{border-color:#fbbf24}'
+    + 'button{width:100%;margin-top:12px;background:linear-gradient(135deg,#fbbf24,#f59e0b);'
+    + 'color:#111;border:0;border-radius:10px;padding:13px;font-size:15px;font-weight:700;'
+    + 'cursor:pointer}'
+    + '.err{color:#f43f5e;font-size:12px;height:18px;margin-top:10px}'
+    + '</style></head><body><div class="box">'
+    + '<div class="t">月色视频</div><div class="s">请输入访问密钥</div>'
+    + '<input id="gk" type="password" inputmode="numeric" placeholder="•••" autofocus>'
+    + '<div class="err" id="ge"></div>'
+    + '<button id="gb">进入</button></div></body>';
+  const tryGo = () => {
+    const v = (document.getElementById('gk').value || '').trim();
+    if (v === GATE_KEY) {
+      localStorage.setItem('ys_gate', GATE_KEY);
+      location.reload();
+    } else {
+      document.getElementById('ge').textContent = '密钥错误';
+      document.getElementById('gk').value = '';
+    }
+  };
+  document.getElementById('gb').onclick = tryGo;
+  document.getElementById('gk').addEventListener('keydown', e => { if (e.key === 'Enter') tryGo(); });
+  return false;
+}
+
+const GATE_OK = gateCheck();
+
+/* ================= 状态 ================= */
 let IDX = null, TAX = null;
 let chunkCache = {};
-let allTags = [], allCats = [];
+let allTags = [];
 let mode = 'latest';
 let page = 1;
-let pool = null;        // 当前视频池(索引数组或对象数组)
-let poolBase = 'idx';   // 'idx' = 全局下标; 'obj' = 已展开对象
+let pool = null, poolBase = 'idx';
 let curCat = null;
 let suppressHash = false;
 
-/* ---------------- 解密 ---------------- */
+/* ================= 解密 ================= */
 async function aesDec(keyBytes, ivBytes, data) {
   const k = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['decrypt']);
   const buf = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: ivBytes }, k, data);
   return new Uint8Array(buf);
 }
-
-/* 接口响应解密 */
 async function decResp(b64) {
   const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
   const out = await aesDec(KEY_RESP, KEY_RESP, raw);
   return JSON.parse(new TextDecoder().decode(out));
 }
 
-/* 图片解密: 前 16 字节为 IV, 其余为密文 */
-const imgCache = new Map();     // url -> objectURL
+/* 图片解密 + 缓存 */
+const imgCache = new Map();
 const imgPending = new Map();
 let imgQueue = [], imgRunning = 0;
-const IMG_CONCURRENCY = 4;
+const IMG_CONCURRENCY = 5;
 
 async function decryptImg(url) {
   if (imgCache.has(url)) return imgCache.get(url);
   if (imgPending.has(url)) return imgPending.get(url);
-
   const p = (async () => {
     try {
       const r = await fetch(url);
@@ -49,67 +91,47 @@ async function decryptImg(url) {
       const iv = buf.slice(0, 16);
       let body = buf.slice(16);
       body = body.slice(0, Math.floor(body.length / 16) * 16);
-      const step1 = await aesDec(KEY_IMG, iv, body);
-      /* 去 PKCS7 填充 */
-      let end = step1.length;
-      const pad = step1[end - 1];
+      const s = await aesDec(KEY_IMG, iv, body);
+      let end = s.length;
+      const pad = s[end - 1];
       if (pad > 0 && pad <= 16 && pad <= end) end -= pad;
-      const plain = step1.slice(0, end);
-      if (plain[0] !== 0xFF || plain[1] !== 0xD8) return null;   // 只接受 JPEG
-      const blob = new Blob([plain], { type: 'image/jpeg' });
-      const objUrl = URL.createObjectURL(blob);
+      const plain = s.slice(0, end);
+      if (plain[0] !== 0xFF || plain[1] !== 0xD8) return null;
+      const objUrl = URL.createObjectURL(new Blob([plain], { type: 'image/jpeg' }));
       imgCache.set(url, objUrl);
-      if (imgCache.size > 400) {
-        const first = imgCache.keys().next().value;
-        URL.revokeObjectURL(imgCache.get(first));
-        imgCache.delete(first);
+      if (imgCache.size > 500) {
+        const k = imgCache.keys().next().value;
+        URL.revokeObjectURL(imgCache.get(k));
+        imgCache.delete(k);
       }
       return objUrl;
-    } catch (e) {
-      return null;
-    } finally {
-      imgPending.delete(url);
-    }
+    } catch (e) { return null; }
+    finally { imgPending.delete(url); }
   })();
   imgPending.set(url, p);
   return p;
 }
 
-/* 图片懒加载队列 */
-const imgObserver = new IntersectionObserver(entries => {
-  entries.forEach(en => {
-    if (en.isIntersecting) {
-      imgObserver.unobserve(en.target);
-      loadImgInto(en.target);
-    }
+const imgObserver = new IntersectionObserver(es => {
+  es.forEach(en => {
+    if (en.isIntersecting) { imgObserver.unobserve(en.target); loadImgInto(en.target); }
   });
 }, { rootMargin: '600px' });
 
-async function loadImgInto(el) {
+function loadImgInto(el) {
   const url = el.dataset.src;
   if (!url || el.classList.contains('loaded') || el.dataset.loading === '1') return;
   el.dataset.loading = '1';
   imgQueue.push({ el, url });
   pumpImg();
 }
-
-/* 兜底: 首屏前 N 个直接用 fetch, 不等 observer */
-function eagerLoad(limit) {
-  const els = document.querySelectorAll('.thumb[data-src]');
-  for (let i = 0; i < Math.min(limit, els.length); i++) {
-    const el = els[i];
-    const r = el.getBoundingClientRect();
-    if (r.top < window.innerHeight + 800) loadImgInto(el);
-  }
-}
-
 function pumpImg() {
   while (imgRunning < IMG_CONCURRENCY && imgQueue.length) {
     const job = imgQueue.shift();
     imgRunning++;
-    decryptImg(job.url).then(objUrl => {
-      if (objUrl && job.el.isConnected) {
-        job.el.style.backgroundImage = 'url("' + objUrl + '")';
+    decryptImg(job.url).then(u => {
+      if (u && job.el.isConnected) {
+        job.el.style.backgroundImage = 'url("' + u + '")';
         job.el.classList.add('loaded');
       }
       imgRunning--;
@@ -117,8 +139,12 @@ function pumpImg() {
     });
   }
 }
+function eagerLoad(n) {
+  const els = document.querySelectorAll('.thumb[data-src]');
+  for (let i = 0; i < Math.min(n, els.length); i++) loadImgInto(els[i]);
+}
 
-/* ---------------- 接口 ---------------- */
+/* ================= 接口 ================= */
 async function api(path, data) {
   const r = await fetch(API + '/' + path, {
     method: 'POST',
@@ -133,9 +159,16 @@ async function api(path, data) {
   return { error: j.error, message: j.message, content: c };
 }
 
-/* ---------------- 工具 ---------------- */
-const fmt = s => { s = +s || 0; return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+/* ================= 工具 ================= */
+const fmt = s => {
+  s = +s || 0;
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60;
+  return h ? (h + ':' + String(m).padStart(2, '0') + ':' + String(ss).padStart(2, '0'))
+           : (m + ':' + String(ss).padStart(2, '0'));
+};
 const esc = s => String(s || '').replace(/[<>&"]/g, m => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[m]));
+const IMG_HOST = 'https://tp.fdhxwp.com/contents/';
+const imgUrl = v => (v && v.g) ? IMG_HOST + v.g : '';
 
 async function chunk(n) {
   if (chunkCache[n]) return chunkCache[n];
@@ -145,39 +178,74 @@ async function chunk(n) {
   chunkCache[n] = d;
   return d;
 }
-
-async function getByIdx(idx) {
-  const ci = Math.floor(idx / IDX.chunk_size);
+async function getByIdx(i) {
+  const ci = Math.floor(i / IDX.chunk_size);
   const rows = await chunk(ci);
-  return rows[idx % IDX.chunk_size] || null;
+  return rows[i % IDX.chunk_size] || null;
 }
 
-/* 图片线路(取第一条可用) */
-let IMG_HOST = 'https://tp.fdhxwp.com/contents/';
-
-function imgUrl(v) {
-  if (!v || !v.g) return '';
-  return IMG_HOST + v.g;
+/* ================= 历史记录 ================= */
+const HIS_KEY = 'ys_history';
+function getHistory() {
+  try { return JSON.parse(localStorage.getItem(HIS_KEY) || '[]'); } catch (e) { return []; }
+}
+function saveHistory(v) {
+  if (!v) return;
+  let h = getHistory().filter(x => x.i !== v.i);
+  h.unshift({ i: v.i, t: v.t, d: v.d, g: v.g, ts: Date.now() });
+  h = h.slice(0, 200);
+  try { localStorage.setItem(HIS_KEY, JSON.stringify(h)); } catch (e) {}
+}
+function clearHistory() {
+  localStorage.removeItem(HIS_KEY);
+  if (mode === 'history') renderHistory();
+}
+function relTime(ts) {
+  const d = Date.now() - ts;
+  const m = Math.floor(d / 60000);
+  if (m < 1) return '刚刚';
+  if (m < 60) return m + ' 分钟前';
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + ' 小时前';
+  const dd = Math.floor(h / 24);
+  if (dd < 30) return dd + ' 天前';
+  return new Date(ts).toLocaleDateString('zh-CN');
+}
+async function renderHistory() {
+  const h = getHistory();
+  document.getElementById('pager').innerHTML = '';
+  const list = document.getElementById('list');
+  if (!h.length) {
+    list.innerHTML = '<div class="empty">还没有观看记录<br><span style="font-size:12px;color:#374151">播放过的视频会出现在这里</span></div>';
+    return;
+  }
+  pool = h; poolBase = 'obj';
+  const start = (page - 1) * PAGE_SIZE;
+  renderCards(h.slice(start, start + PAGE_SIZE), start, true);
+  document.getElementById('pager').insertAdjacentHTML('beforeend',
+    '<div class="pmeta">共 ' + h.length + ' 条记录</div>'
+    + '<button class="catclear" id="hisClear" style="margin-top:10px">清空记录</button>');
+  const b = document.getElementById('hisClear');
+  if (b) b.onclick = clearHistory;
 }
 
-/* ---------------- 列表渲染 ---------------- */
-function renderCards(rows, baseIndex) {
+/* ================= 卡片渲染 ================= */
+function renderCards(rows, baseIndex, showTime) {
   const list = document.getElementById('list');
   const frag = document.createDocumentFragment();
   rows.forEach((v, k) => {
     if (!v) return;
     const card = document.createElement('div');
     card.className = 'card';
-    const n = baseIndex + k + 1;
     card.innerHTML =
       '<div class="thumb" data-src="' + esc(imgUrl(v)) + '">'
       + '<span class="dur-badge">' + fmt(v.d) + '</span>'
       + (v.h ? '<span class="hd-badge">HD</span>' : '')
       + '</div>'
-      + '<div class="cbody">'
-      + '<div class="cttl">' + esc(v.t) + '</div>'
-      + '<div class="cmeta">#' + n + '</div>'
-      + '</div>';
+      + '<div class="cbody"><div class="cttl">' + esc(v.t) + '</div>'
+      + '<div class="cmeta">'
+      + (showTime && v.ts ? '<span class="tm">' + relTime(v.ts) + '</span>' : ('#' + (baseIndex + k + 1)))
+      + '</div></div>';
     card.onclick = () => play(v.i, v.t);
     const th = card.querySelector('.thumb');
     if (th && th.dataset.src) imgObserver.observe(th);
@@ -186,45 +254,35 @@ function renderCards(rows, baseIndex) {
   list.innerHTML = '';
   list.appendChild(frag);
   renderPager();
-  /* 渲染后立即触发可见区域的图片 */
-  setTimeout(() => eagerLoad(30), 30);
+  setTimeout(() => eagerLoad(24), 20);
 }
 
-/* ---------------- 分页 ---------------- */
+/* ================= 分页 ================= */
 function renderPager() {
   const el = document.getElementById('pager');
   const total = pool ? pool.length : IDX.total;
   const maxPage = Math.ceil(total / PAGE_SIZE) || 1;
   const cur = page;
-
   let btns = '';
   const push = p => { btns += '<button class="pg' + (p === cur ? ' on' : '') + '" data-p="' + p + '">' + p + '</button>'; };
-  if (maxPage <= 9) {
-    for (let p = 1; p <= maxPage; p++) push(p);
-  } else {
+  if (maxPage <= 9) { for (let p = 1; p <= maxPage; p++) push(p); }
+  else {
     push(1);
     if (cur > 4) btns += '<span class="dots">…</span>';
     for (let p = Math.max(2, cur - 2); p <= Math.min(maxPage - 1, cur + 2); p++) push(p);
     if (cur < maxPage - 3) btns += '<span class="dots">…</span>';
     push(maxPage);
   }
-
   el.innerHTML =
     '<button class="pg nav" id="pPrev"' + (cur <= 1 ? ' disabled' : '') + '>上一页</button>'
     + '<span class="pgs">' + btns + '</span>'
     + '<button class="pg nav" id="pNext"' + (cur >= maxPage ? ' disabled' : '') + '>下一页</button>'
-    + '<div class="pmeta">第 ' + cur + ' / ' + maxPage.toLocaleString()
-    + ' 页 · 共 ' + total.toLocaleString() + ' 部</div>';
-
+    + '<div class="pmeta">第 ' + cur + ' / ' + maxPage.toLocaleString() + ' 页 · 共 '
+    + total.toLocaleString() + ' 部</div>';
   el.querySelectorAll('.pg[data-p]').forEach(b => { b.onclick = () => gotoPage(+b.dataset.p); });
-  const prev = document.getElementById('pPrev');
-  const next = document.getElementById('pNext');
-  if (prev) prev.onclick = () => { if (cur > 1) gotoPage(cur - 1); };
-  if (next) next.onclick = () => { if (cur < maxPage) gotoPage(cur + 1); };
-
-  el.querySelectorAll('.pg[data-p]').forEach(b => {
-    b.onclick = () => { gotoPage(+b.dataset.p); };
-  });
+  const pv = document.getElementById('pPrev'), nx = document.getElementById('pNext');
+  if (pv) pv.onclick = () => { if (cur > 1) gotoPage(cur - 1); };
+  if (nx) nx.onclick = () => { if (cur < maxPage) gotoPage(cur + 1); };
 }
 
 async function gotoPage(p) {
@@ -232,118 +290,100 @@ async function gotoPage(p) {
   if (!suppressHash && history.replaceState) {
     let h = '#page=' + p;
     if (curCat) h = '#cat=' + curCat + '&page=' + p;
+    if (mode === 'history') h = '#history&page=' + p;
+    if (mode === 'random') h = '#random';
     history.replaceState(null, '', h);
   }
   if (p > 1) window.scrollTo({ top: 0, behavior: 'smooth' });
-
   const list = document.getElementById('list');
   list.innerHTML = '<div class="load">加载中…</div>';
-  const start = (p - 1) * PAGE_SIZE;
 
+  if (mode === 'history') { await renderHistory(); return; }
+
+  const start = (p - 1) * PAGE_SIZE;
   if (pool && poolBase === 'obj') {
-    renderCards(pool.slice(start, start + PAGE_SIZE), start);
+    renderCards(pool.slice(start, start + PAGE_SIZE), start, mode === 'history');
     return;
   }
-
-  /* 按下标池(全局或分类索引) */
-  const seq = pool || null;
   const rows = [];
-  if (seq) {
-    for (let i = start; i < Math.min(start + PAGE_SIZE, seq.length); i++) {
-      const v = await getByIdx(seq[i]);
+  if (pool) {
+    for (let i = start; i < Math.min(start + PAGE_SIZE, pool.length); i++) {
+      const v = await getByIdx(pool[i]);
       if (v) rows.push(v);
     }
   } else {
     const ci = Math.floor(start / IDX.chunk_size);
     const off = start % IDX.chunk_size;
     const ch = await chunk(ci);
-    let slice = ch.slice(off, off + PAGE_SIZE);
-    if (slice.length < PAGE_SIZE) {
+    let sl = ch.slice(off, off + PAGE_SIZE);
+    if (sl.length < PAGE_SIZE) {
       const more = await chunk(ci + 1);
-      slice = slice.concat(more.slice(0, PAGE_SIZE - slice.length));
+      sl = sl.concat(more.slice(0, PAGE_SIZE - sl.length));
     }
-    rows.push(...slice);
+    rows.push(...sl);
   }
-  renderCards(rows, start);
+  renderCards(rows, start, false);
 }
 
-/* ---------------- 分类区 ---------------- */
+/* ================= 分类 ================= */
 async function openCat(key) {
-  if (!TAX && TAX !== false) {
-    try { TAX = await (await fetch('data/taxonomy.json')).json(); }
-    catch (e) { TAX = false; }
-  }
   curCat = key;
+  mode = 'cat';
   const c = TAX && TAX[key];
   if (!c) { document.getElementById('list').innerHTML = '<div class="empty">分类数据缺失</div>'; return; }
-  pool = c.idx;
-  poolBase = 'idx';
-  page = 1;
+  pool = c.idx; poolBase = 'idx'; page = 1;
   document.getElementById('chips').innerHTML = '';
   document.getElementById('catbar').innerHTML =
     '<span class="catnow">' + esc(c.name) + ' · ' + c.idx.length.toLocaleString() + ' 部</span>'
     + '<button class="catclear" id="catClear">全部</button>';
   document.getElementById('catClear').onclick = () => {
-    curCat = null; pool = null; poolBase = 'idx';
+    curCat = null; pool = null; poolBase = 'idx'; mode = 'latest';
     document.getElementById('catbar').innerHTML = '';
-    gotoPage(1);
+    renderCatChips(); gotoPage(1);
   };
   await gotoPage(1);
 }
 
 function renderCatChips() {
   if (!TAX) return;
-  const el = document.getElementById('catbar');
   const order = ['ai', 'anime', 'cg3d', 'cn', 'jp', 'west', 'selfie', 'gossip', 'amateur', 'pro', 'hd', 'long', 'short'];
+  const el = document.getElementById('catbar');
   el.innerHTML = order.filter(k => TAX[k] && TAX[k].idx.length)
     .map(k => '<button class="catbtn' + (k === 'ai' ? ' ai' : '') + '" data-c="' + k + '">'
       + esc(TAX[k].name) + '<i>' + TAX[k].idx.length.toLocaleString() + '</i></button>').join('');
-  el.querySelectorAll('.catbtn').forEach(b => {
-    b.onclick = () => openCat(b.dataset.c);
-  });
+  el.querySelectorAll('.catbtn').forEach(b => { b.onclick = () => openCat(b.dataset.c); });
 }
 
-/* ---------------- 搜索 ---------------- */
-let searchHits = null, searchKW = '';
-
+/* ================= 搜索 ================= */
 async function doSearch(kw) {
-  searchKW = kw;
+  mode = 'search';
   curCat = null;
   document.getElementById('catbar').innerHTML = '';
+  document.getElementById('pager').innerHTML = '';
   const key = kw.toLowerCase();
   const list = document.getElementById('list');
-  document.getElementById('pager').innerHTML = '';
-
   if (/^\d{4,}$/.test(kw)) { play(+kw, '视频 #' + kw); return; }
 
   list.innerHTML = '<div class="load">搜索中…<div id="sprog" style="font-size:12px;color:#6b7280;margin-top:8px"></div></div>';
   const hits = [];
   const t0 = performance.now();
-
   for (let ci = 0; ci < IDX.chunks; ci++) {
     const rows = await chunk(ci);
     for (let i = 0; i < rows.length; i++) {
       if (rows[i].t.toLowerCase().indexOf(key) >= 0) hits.push(rows[i]);
     }
     const pg = document.getElementById('sprog');
-    if (pg && ci % 5 === 0) {
-      pg.textContent = '已扫描 ' + ci + '/' + IDX.chunks + ' 片 · 命中 ' + hits.length;
-    }
+    if (pg && ci % 5 === 0) pg.textContent = '已扫描 ' + ci + '/' + IDX.chunks + ' 片 · 命中 ' + hits.length;
     if (hits.length >= 800) break;
   }
-
   const ms = Math.round(performance.now() - t0);
   if (hits.length) {
-    searchHits = hits;
-    pool = hits;
-    poolBase = 'obj';
-    page = 1;
-    renderCards(hits.slice(0, PAGE_SIZE), 0);
+    pool = hits; poolBase = 'obj'; page = 1;
+    renderCards(hits.slice(0, PAGE_SIZE), 0, false);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
       '<div class="pmeta">「' + esc(kw) + '」命中 ' + hits.length + ' 部 · ' + ms + 'ms</div>');
     return;
   }
-
   list.innerHTML = '<div class="load">本地无结果，转在线搜索…</div>';
   const r = await api('videos/search', { keyword: kw, page: 1, size: 100 });
   const rows = ((r.content || {}).data || []).map(x => ({
@@ -351,57 +391,103 @@ async function doSearch(kw) {
     g: (x.video_img || '').replace(/^https?:\/\/[^/]+\/contents\//, '')
   }));
   if (rows.length) {
-    searchHits = rows; pool = rows; poolBase = 'obj'; page = 1;
-    renderCards(rows.slice(0, PAGE_SIZE), 0);
+    pool = rows; poolBase = 'obj'; page = 1;
+    renderCards(rows.slice(0, PAGE_SIZE), 0, false);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
       '<div class="pmeta">在线命中 ' + rows.length + ' 部</div>');
   } else {
-    searchHits = null; pool = null;
     list.innerHTML = '<div class="empty">没有找到「' + esc(kw) + '」</div>';
   }
 }
 
-/* ---------------- 播放 ---------------- */
-let hls = null, curLine = 0, curVid = null;
+/* ================= 播放器 ================= */
+let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
 async function play(id, title) {
-  curVid = id; curLine = 0;
-  document.getElementById('ptitle').textContent = title || ('#' + id);
+  curVid = id; curLineIdx = 0; curLevel = -1;
+  curTitle = title || ('#' + id);
+  document.getElementById('ptitle').textContent = curTitle;
   document.getElementById('pinfo').textContent = '取播放地址中…';
   document.getElementById('player').classList.add('on');
   document.body.style.overflow = 'hidden';
+  document.getElementById('lvSel').innerHTML = '<option>自动</option>';
   await loadLine(0);
   if (history.replaceState) history.replaceState(null, '', '#play=' + id);
 }
 
-async function loadLine(line) {
-  document.getElementById('pinfo').textContent = '线路 ' + (line + 1) + ' 取地址中…';
-  const r = await api('videos/switch_line', { video_id: curVid, line_idx: line });
+async function loadLine(idx) {
+  if (idx >= AVAILABLE_LINES.length) idx = 0;
+  curLineIdx = idx;
+  const real = AVAILABLE_LINES[idx];
+  document.getElementById('btnLine').textContent = '线路' + (idx + 1);
+  document.getElementById('pinfo').textContent = '线路 ' + (idx + 1) + ' 取地址中…';
+
+  const r = await api('videos/switch_line', { video_id: curVid, line_idx: real });
   const url = r.content && r.content.video_url;
   if (!url) {
-    if (line < 2) return loadLine(line + 1);
-    document.getElementById('pinfo').textContent = '取地址失败: ' + (r.message || '所有线路不可用');
+    if (idx + 1 < AVAILABLE_LINES.length) return loadLine(idx + 1);
+    document.getElementById('pinfo').textContent = '所有线路均不可用: ' + (r.message || '');
     return;
   }
-  curLine = line;
-  document.getElementById('btnLine').textContent = '线路' + (line + 1);
   document.getElementById('pinfo').textContent = url;
 
+  /* 记录历史 */
+  saveHistory({ i: curVid, t: curTitle, d: 0, g: '' });
+
   const v = document.getElementById('v');
+  let resumeAt = 0;
+  try { resumeAt = v.currentTime || 0; } catch (e) {}
   if (hls) { hls.destroy(); hls = null; }
   v.removeAttribute('src'); v.load();
+  levels = []; curLevel = -1;
 
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ maxBufferLength: 30 });
+    hls = new Hls({ maxBufferLength: 30, enableWorker: true });
     hls.loadSource(url);
     hls.attachMedia(v);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+    hls.on(Hls.Events.MANIFEST_PARSED, (e, data) => {
+      levels = data.levels || [];
+      renderLevels();
+      if (resumeAt > 1) { try { v.currentTime = resumeAt; } catch (err) {} }
+      if (curLevel >= 0) { try { hls.currentLevel = curLevel; } catch (err) {} }
+      v.play().catch(() => {});
+      /* 超时兜底: 12 秒内未开始播放则换下一条线路 */
+      clearTimeout(window.__lineTimer);
+      window.__lineTimer = setTimeout(() => {
+        if (document.getElementById('player').classList.contains('on')
+            && v.readyState < 3
+            && idx + 1 < AVAILABLE_LINES.length) {
+          document.getElementById('pinfo').textContent = '线路 ' + (idx + 1) + ' 加载超时，切换中…';
+          loadLine(idx + 1);
+        }
+      }, 12000);
+    });
+    v.addEventListener('playing', function once() {
+      clearTimeout(window.__lineTimer);
+      v.removeEventListener('playing', once);
+    }, { once: true });
     hls.on(Hls.Events.ERROR, (e, d) => {
-      if (d && d.fatal) document.getElementById('pinfo').textContent = '播放错误(' + d.type + ')，请换线路';
+      if (d && d.fatal) {
+        document.getElementById('pinfo').textContent = '播放错误(' + d.type + ')，已自动切换线路';
+        if (idx + 1 < AVAILABLE_LINES.length) setTimeout(() => loadLine(idx + 1), 500);
+      }
     });
   } else {
-    v.src = url; v.play().catch(() => {});
+    v.src = url;
+    v.play().catch(() => {});
+    document.getElementById('lvSel').innerHTML = '<option>自动</option>';
   }
+}
+
+function renderLevels() {
+  const sel = document.getElementById('lvSel');
+  if (!levels.length) { sel.innerHTML = '<option>自动</option>'; return; }
+  const sorted = levels.map((l, i) => ({ i, h: l.height || 0, b: l.bitrate || 0 }))
+    .sort((a, b) => b.h - a.h);
+  sel.innerHTML = '<option value="-1">自动</option>'
+    + sorted.map(x => '<option value="' + x.i + '">'
+      + (x.h ? x.h + 'p' : Math.round(x.b / 1000) + 'k') + '</option>').join('');
+  sel.value = '-1';
 }
 
 function closePlayer() {
@@ -413,7 +499,7 @@ function closePlayer() {
   if (history.replaceState) history.replaceState(null, '', location.pathname);
 }
 
-/* ---------------- 标签 ---------------- */
+/* ================= 标签 ================= */
 function showChips(items, label) {
   const el = document.getElementById('chips');
   el.innerHTML = '<span class="chip-hd">' + label + '</span>' + items.map(x =>
@@ -429,6 +515,7 @@ function showChips(items, label) {
 }
 
 async function filterTag(tagId, name) {
+  mode = 'tag';
   curCat = null;
   document.getElementById('catbar').innerHTML = '';
   page = 1;
@@ -446,7 +533,7 @@ async function filterTag(tagId, name) {
   }));
   if (m.length) {
     pool = m; poolBase = 'obj';
-    renderCards(m.slice(0, PAGE_SIZE), 0);
+    renderCards(m.slice(0, PAGE_SIZE), 0, false);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
       '<div class="pmeta">「' + esc(name) + '」' + m.length + ' 部</div>');
   } else {
@@ -454,13 +541,47 @@ async function filterTag(tagId, name) {
   }
 }
 
-/* ---------------- 启动 ---------------- */
+/* ================= 随机 20 条(优化) ================= */
+async function renderRandom() {
+  mode = 'random';
+  curCat = null; page = 1;
+  document.getElementById('pager').innerHTML = '';
+  document.getElementById('list').innerHTML = '<div class="load">抽选中…</div>';
+
+  /* 一次性从随机 3 个分片里取样, 避免多次 IO */
+  const picks = new Set();
+  while (picks.size < 20) picks.add(Math.floor(Math.random() * IDX.total));
+  const byChunk = new Map();
+  picks.forEach(i => {
+    const ci = Math.floor(i / IDX.chunk_size);
+    if (!byChunk.has(ci)) byChunk.set(ci, []);
+    byChunk.get(ci).push(i);
+  });
+  /* 并行拉取涉及的 2-3 个分片 */
+  const keys = Array.from(byChunk.keys());
+  const loaded = await Promise.all(keys.map(ci => chunk(ci)));
+  const out = [];
+  keys.forEach((ci, k) => {
+    const rows = loaded[k];
+    byChunk.get(ci).forEach(i => {
+      const r = rows[i % rows.length];
+      if (r && !out.some(o => o.i === r.i)) out.push(r);
+    });
+  });
+  pool = out; poolBase = 'obj';
+  renderCards(out, 0, false);
+  document.getElementById('pager').innerHTML =
+    '<div class="pmeta">随机 20 部</div>'
+    + '<button class="catclear" id="reRand" style="margin-top:10px">换一批</button>';
+  const b = document.getElementById('reRand');
+  if (b) b.onclick = renderRandom;
+}
+
+/* ================= 启动 ================= */
 async function handleHash() {
   const h = location.hash;
   let m;
-  m = h.match(/play=(\d+)/);
-  if (m) { await play(+m[1], '视频 #' + m[1]); return; }
-
+  m = h.match(/play=(\d+)/); if (m) { await play(+m[1], '视频 #' + m[1]); return; }
   m = h.match(/cat=([a-z0-9]+)/);
   if (m) {
     const pm = h.match(/page=(\d+)/);
@@ -468,8 +589,9 @@ async function handleHash() {
     if (pm && +pm[1] > 1) { suppressHash = true; await gotoPage(+pm[1]); suppressHash = false; }
     return;
   }
-  m = h.match(/page=(\d+)/);
-  if (m) { await gotoPage(+m[1]); return; }
+  if (/history/.test(h)) { mode = 'history'; await renderHistory(); return; }
+  if (/random/.test(h)) { await renderRandom(); return; }
+  m = h.match(/page=(\d+)/); if (m) { await gotoPage(+m[1]); return; }
   m = h.match(/q=([^&]+)/);
   if (m) {
     const kw = decodeURIComponent(m[1].replace(/\+/g, ' '));
@@ -479,15 +601,9 @@ async function handleHash() {
 }
 
 async function boot() {
-  try {
-    IDX = await (await fetch('data/index.json')).json();
-  } catch (e) {
-    document.getElementById('list').innerHTML = '<div class="empty">数据加载失败</div>';
-    return;
-  }
+  IDX = await (await fetch('data/index.json')).json();
   try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
   document.getElementById('stat').textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
-
   renderCatChips();
 
   document.querySelector('nav').addEventListener('click', async e => {
@@ -497,68 +613,53 @@ async function boot() {
     t.classList.add('on');
     mode = t.dataset.v;
     document.getElementById('chips').innerHTML = '';
-    curCat = null;
-    pool = null; poolBase = 'idx';
-    document.getElementById('kw').value = '';
     document.getElementById('catbar').innerHTML = '';
+    curCat = null; pool = null; poolBase = 'idx';
+    document.getElementById('kw').value = '';
     renderCatChips();
     page = 1;
 
-    if (mode === 'latest') {
-      await gotoPage(1);
-    } else if (mode === 'random') {
-      document.getElementById('pager').innerHTML = '';
-      const picks = new Set();
-      while (picks.size < 60) picks.add(Math.floor(Math.random() * IDX.total));
-      const need = new Map();
-      picks.forEach(i => {
-        const ci = Math.floor(i / IDX.chunk_size);
-        if (!need.has(ci)) need.set(ci, []);
-        need.get(ci).push(i);
-      });
-      const out = [];
-      for (const [ci, idxs] of need) {
-        const rows = await chunk(ci);
-        idxs.forEach(i => { const r = rows[i % rows.length]; if (r) out.push(r); });
-      }
-      pool = out; poolBase = 'obj';
-      renderCards(out, 0);
-      document.getElementById('pager').innerHTML = '<div class="pmeta">随机 60 部 · 刷新再抽</div>';
-    } else if (mode === 'tags') {
+    if (mode === 'latest') await gotoPage(1);
+    else if (mode === 'random') await renderRandom();
+    else if (mode === 'history') await renderHistory();
+    else if (mode === 'tags') {
       if (!allTags.length) allTags = await (await fetch('data/tags.json')).json();
       document.getElementById('list').innerHTML = '';
       document.getElementById('pager').innerHTML = '';
       showChips(allTags.map(t => ({ id: t.id, n: t.n, c: t.c })), '全部标签 ' + allTags.length + ' 个');
-    } else if (mode === 'cats') {
-      document.getElementById('list').innerHTML = '';
-      document.getElementById('pager').innerHTML = '';
-      renderCatChips();
     }
   });
 
   document.getElementById('btnSearch').onclick = () => {
     const kw = document.getElementById('kw').value.trim();
-    if (kw) doSearch(kw);
-    else { pool = null; poolBase = 'idx'; gotoPage(1); }
+    if (kw) doSearch(kw); else { pool = null; poolBase = 'idx'; gotoPage(1); }
   };
   document.getElementById('kw').addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      const kw = e.target.value.trim();
-      if (kw) doSearch(kw);
-    }
+    if (e.key === 'Enter') { const kw = e.target.value.trim(); if (kw) doSearch(kw); }
   });
   document.getElementById('btnClose').onclick = closePlayer;
-  document.getElementById('btnLine').onclick = () => loadLine((curLine + 1) % 3);
+  document.getElementById('btnLine').onclick = () => loadLine((curLineIdx + 1) % AVAILABLE_LINES.length);
+  document.getElementById('lvSel').onchange = function () {
+    const v = +this.value;
+    curLevel = v;
+    if (hls) {
+      if (v < 0) { hls.currentLevel = -1; }
+      else {
+        hls.currentLevel = v;
+        /* 触发一次 seek 让新码率立即生效 */
+        const vd = document.getElementById('v');
+        const t = vd.currentTime;
+        hls.once(Hls.Events.LEVEL_SWITCHED, () => { try { vd.currentTime = t; } catch (e) {} });
+      }
+    }
+  };
   window.addEventListener('hashchange', handleHash);
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && document.getElementById('player').classList.contains('on')) closePlayer();
   });
 
-  if (location.hash && /play=|page=|cat=|q=/.test(location.hash)) {
-    await handleHash();
-  } else {
-    await gotoPage(1);
-  }
+  if (location.hash && /play=|page=|cat=|q=|history|random/.test(location.hash)) await handleHash();
+  else await gotoPage(1);
 }
 
-boot();
+if (GATE_OK) { boot(); }

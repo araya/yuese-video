@@ -968,7 +968,8 @@ async function handleHash() {
 async function boot() {
   IDX = await (await fetch('data/index.json')).json();
   try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
-  document.getElementById('stat').textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
+  const st = document.getElementById('stat');
+  if (st) st.textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
   initCounter();
   renderCatChips();
 
@@ -1105,6 +1106,15 @@ async function initCounter() {
     if (v != null) dv = v;
   }
 
+  /* 顶部: 显示今日访问 + 总访问 */
+  const top = document.getElementById('stat');
+  if (top) {
+    top.innerHTML =
+      '<span class="sb" title="今日访问">今日 <b>' + fmtNum(dv) + '</b></span>'
+      + '<span class="sb" title="累计访问">总 <b>' + fmtNum(pv) + '</b></span>';
+  }
+
+  /* 底部: 详细统计 */
   const el = document.getElementById('ctr');
   if (!el) return;
   el.innerHTML =

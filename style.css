@@ -9,8 +9,6 @@ header{position:sticky;top:0;z-index:100;background:rgba(11,11,20,.97);
 .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
 .logo{font-size:17px;font-weight:800;color:#fbbf24;letter-spacing:1px}
 .logo span{color:#e5e7eb;font-weight:600}
-.badge{font-size:11px;color:#6b7280;background:#171726;border:1px solid #26263a;
-  border-radius:10px;padding:3px 9px}
 
 .search{display:flex;gap:7px}
 .search input{flex:1;background:#171726;border:1px solid #26263a;color:#e5e7eb;
@@ -226,3 +224,16 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
   padding:7px 11px;font-size:12px;cursor:pointer;white-space:nowrap}
 .nc-btn.go{background:#fbbf24;color:#111;font-weight:700}
 .nc-btn:active{transform:scale(.95)}
+
+/* ---------- 顶部访问统计 ---------- */
+.badge{display:flex;align-items:center;gap:9px;font-size:11px;color:#6b7280;
+  background:#171726;border:1px solid #26263a;border-radius:10px;padding:4px 10px;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.badge:empty{display:none}
+.badge .sb{display:inline-flex;align-items:baseline;gap:3px}
+.badge .sb b{color:#fbbf24;font-weight:700;font-size:12px}
+
+@media(max-width:360px){
+  .badge{font-size:10px;padding:3px 7px;gap:6px}
+  .badge .sb b{font-size:11px}
+}

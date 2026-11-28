@@ -7,7 +7,7 @@ const KEY_RESP = new TextEncoder().encode('LqzCOd16vnYhOHTz');
 const KEY_IMG = new TextEncoder().encode('yuese!niubia!666');
 const PAGE_SIZE = 50;
 const GATE_KEY = '666';
-const AVAILABLE_LINES = [0, 1];        // 实测: 0=usa-playstation, 1=you-hu; idx2不存在, idx3域名DNS污染
+const AVAILABLE_LINES = [0];   // 线路1 唯一可用(线路2 分片伪装成 jpg 且无 Range 支持)
 
 /* ================= 启动门禁 ================= */
 function gateCheck() {
@@ -229,6 +229,77 @@ async function renderHistory() {
   if (b) b.onclick = clearHistory;
 }
 
+
+/* ================= 复制链接 ================= */
+function shareUrl(vid) {
+  return location.origin + location.pathname + '#play=' + vid;
+}
+
+async function copyText(txt) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  } catch (e) {}
+  /* 降级方案 */
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch (e) { return false; }
+}
+
+function toast(msg) {
+  const t = document.createElement('div');
+  t.textContent = msg;
+  t.style.cssText = 'position:fixed;left:50%;bottom:14%;transform:translateX(-50%);'
+    + 'background:rgba(0,0,0,.88);color:#fff;padding:11px 20px;border-radius:9px;'
+    + 'font-size:13.5px;z-index:2147483647;pointer-events:none;'
+    + 'box-shadow:0 4px 20px rgba(0,0,0,.5)';
+  document.body.appendChild(t);
+  setTimeout(() => {
+    t.style.transition = 'opacity .3s';
+    t.style.opacity = '0';
+    setTimeout(() => t.remove(), 350);
+  }, 1600);
+}
+
+async function shareVideo(vid, title) {
+  const url = shareUrl(vid);
+  /* 手机优先调系统分享 */
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: title || ('视频 #' + vid), url: url });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  const ok = await copyText(url);
+  toast(ok ? '链接已复制' : '复制失败，请手动复制');
+}
+
+/* 卡片右键/长按 = 复制链接 */
+function bindShare(card, v) {
+  let timer = null;
+  card.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    shareVideo(v.i, v.t);
+  });
+  card.addEventListener('touchstart', () => {
+    timer = setTimeout(() => shareVideo(v.i, v.t), 620);
+  }, { passive: true });
+  card.addEventListener('touchend', () => { if (timer) clearTimeout(timer); });
+  card.addEventListener('touchmove', () => { if (timer) clearTimeout(timer); });
+}
+
 /* ================= 卡片渲染 ================= */
 function renderCards(rows, baseIndex, showTime, showDate) {
   const list = document.getElementById('list');
@@ -244,10 +315,15 @@ function renderCards(rows, baseIndex, showTime, showDate) {
       + '</div>'
       + '<div class="cbody"><div class="cttl">' + esc(v.t) + '</div>'
       + '<div class="cmeta">'
+      + '<button class="sh" data-i="' + v.i + '">复制链接</button>'
       + (showTime && v.ts ? '<span class="tm">' + relTime(v.ts) + '</span>'
          : showDate && v.p ? '<span class="tm">' + v.p + '</span>' : ('#' + (baseIndex + k + 1)))
       + '</div></div>';
-    card.onclick = () => play(v.i, v.t);
+    card.onclick = (ev) => {
+      if (ev.target.closest('.sh')) { ev.stopPropagation(); shareVideo(v.i, v.t); return; }
+      play(v.i, v.t);
+    };
+    bindShare(card, v);
     const th = card.querySelector('.thumb');
     if (th && th.dataset.src) imgObserver.observe(th);
     frag.appendChild(card);
@@ -716,6 +792,7 @@ async function boot() {
   });
   document.getElementById('btnClose').onclick = closePlayer;
   document.getElementById('btnLine').onclick = () => loadLine((curLineIdx + 1) % AVAILABLE_LINES.length);
+  document.getElementById('btnShare').onclick = () => shareVideo(curVid, curTitle);
   document.getElementById('lvSel').onchange = function () {
     const v = +this.value;
     curLevel = v;

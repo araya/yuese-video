@@ -1,0 +1,88 @@
+name: 探测源站可达性
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 网络与 DNS
+        run: |
+          echo "=== 出口 IP ==="
+          curl -s --max-time 10 https://api.ipify.org || echo "N/A"
+          echo ""
+          echo "=== DNS 解析 ==="
+          for h in api.yueseglobal.com tp.fdhxwp.com english.usa-playstation.com static.you-hu.com; do
+            printf "%-32s " "$h"
+            getent hosts "$h" | head -1 || echo "DNS FAIL"
+          done
+
+      - name: HTTP 探测
+        run: |
+          echo "=== API 主站 ==="
+          curl -s -o /tmp/api.json -w "  HTTP=%{http_code}  time=%{time_total}s  size=%{size_download}\n" \
+            --max-time 25 -X POST -H "User-Agent: okhttp/4.9.3" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            -d "page=1&size=1" https://api.yueseglobal.com/videos/index \
+            || echo "  FAIL"
+          head -c 200 /tmp/api.json 2>/dev/null || true
+          echo ""
+
+          echo "=== 封面 CDN ==="
+          curl -s -o /dev/null -w "  HTTP=%{http_code}  time=%{time_total}s  size=%{size_download}\n" \
+            --max-time 25 -H "User-Agent: Mozilla/5.0" \
+            https://tp.fdhxwp.com/contents/videos_screenshots/179000/179787/320x180/1.jpg.aes \
+            || echo "  FAIL"
+
+          echo "=== 视频线路 1 ==="
+          curl -s -o /tmp/hls1.txt -w "  HTTP=%{http_code}  time=%{time_total}s\n" \
+            --max-time 25 -H "User-Agent: Mozilla/5.0" \
+            "https://english.usa-playstation.com/hls/contents/videos/179000/179787/,179787.mp4,179787_720p.mp4,.urlset/master.m3u8" \
+            || echo "  FAIL"
+          head -c 150 /tmp/hls1.txt 2>/dev/null || true
+
+      - name: Python 依赖验证
+        run: |
+          python3 -m pip install --quiet requests pycryptodome
+          python3 - <<'PY'
+          import requests, json, base64
+          from Crypto.Cipher import AES
+          from Crypto.Util.Padding import unpad
+
+          K = b'LqzCOd16vnYhOHTz'
+          H = {'User-Agent': 'okhttp/4.9.3',
+               'Content-Type': 'application/x-www-form-urlencoded'}
+
+          def dec(c):
+              if isinstance(c, dict) and c.get('encrypt') == 1:
+                  return json.loads(unpad(
+                      AES.new(K, AES.MODE_CBC, K).decrypt(base64.b64decode(c['encryptData'])), 16))
+              return c
+
+          try:
+              r = requests.post('https://api.yueseglobal.com/videos/index',
+                                headers=H, data={'page': 1, 'size': 2}, timeout=25)
+              j = r.json()
+              c = dec(j.get('content'))
+              print('API OK  total =', c.get('total'))
+              for x in (c.get('data') or []):
+                  print('  ', x.get('video_id'), str(x.get('title'))[:34])
+          except Exception as e:
+              print('API FAIL:', type(e).__name__, e)
+
+          try:
+              r = requests.post('https://api.yueseglobal.com/videos/switch_line',
+                                headers=H, data={'video_id': 179787, 'line_idx': 0}, timeout=25)
+              c = dec(r.json().get('content'))
+              u = (c or {}).get('video_url')
+              print('PLAY URL:', (u or 'FAIL')[:100])
+          except Exception as e:
+              print('PLAY FAIL:', type(e).__name__, e)
+          PY
+
+      - name: 结论
+        run: |
+          echo "### 探测结果" >> $GITHUB_STEP_SUMMARY
+          echo "见上方日志。若 API 返回 total=170146 且能取到 video_url，则云端同步可行。" >> $GITHUB_STEP_SUMMARY

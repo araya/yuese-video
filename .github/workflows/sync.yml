@@ -42,7 +42,7 @@ jobs:
       - name: 准备脚本
         run: |
           mkdir -p catalog
-          for f in sync.py rebuild_data.py build_taxonomy.py build_recent.py timeline.py; do
+          for f in sync.py rebuild_data.py build_taxonomy.py build_recent.py build_daily.py timeline.py; do
             [ -f "tools/$f" ] && cp "tools/$f" .
           done
           ls -1 *.py

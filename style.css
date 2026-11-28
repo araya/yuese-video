@@ -193,3 +193,14 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
 .sh:active{transform:scale(.92);background:#fbbf24;color:#111}
 @media(hover:none){.sh{opacity:.85}}
 #btnShare{background:#26263a;color:#fbbf24}
+
+
+/* ---------- 上一部 / 下一部 ---------- */
+#btnPrev, #btnNext{background:#26263a;color:#e5e7eb;font-size:17px;
+  font-weight:700;line-height:1;padding:6px 11px}
+#btnPrev:active, #btnNext:active{background:#fbbf24;color:#111}
+
+/* 切换提示 */
+.swtoast{position:fixed;left:50%;top:12%;transform:translateX(-50%);
+  background:rgba(0,0,0,.78);color:#fbbf24;padding:8px 18px;border-radius:20px;
+  font-size:13px;z-index:2147483647;pointer-events:none}

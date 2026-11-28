@@ -321,7 +321,7 @@ function renderCards(rows, baseIndex, showTime, showDate) {
       + '</div></div>';
     card.onclick = (ev) => {
       if (ev.target.closest('.sh')) { ev.stopPropagation(); shareVideo(v.i, v.t); return; }
-      play(v.i, v.t);
+      playWithSeq(v.i, v.t, currentSequence(), baseIndex + k);
     };
     bindShare(card, v);
     const th = card.querySelector('.thumb');
@@ -540,6 +540,126 @@ async function doSearch(kw) {
   }
 }
 
+
+/* ================= 上一部 / 下一部 ================= */
+let playSeq = [];        // 当前播放序列(卡片对象数组)
+let playPos = -1;        // 当前在序列中的位置
+
+/* 从当前列表取出播放序列 */
+function currentSequence() {
+  try {
+    /* 1) 对象池(搜索结果 / 分类 / 每日更新 / 历史)
+     * 这些模式下列表已整段展开, 直接用 */
+    if (pool && poolBase === 'obj' && pool.length) return pool.slice();
+
+    /* 2) 索引池(分类点入) */
+    if (pool && poolBase === 'idx' && pool.length) {
+      const st = Math.max(0, (page - 1) * PAGE_SIZE);
+      const ed = Math.min(pool.length, page * PAGE_SIZE + PAGE_SIZE);
+      const out = [];
+      for (let i = st; i < ed; i++) {
+        const gi = pool[i];
+        const ci = Math.floor(gi / IDX.chunk_size);
+        const ch = chunkCache[ci];
+        if (ch) {
+          const item = ch[gi % IDX.chunk_size];
+          if (item) out.push(item);
+        }
+      }
+      if (out.length) return out;
+    }
+
+    /* 3) 最新页: 直接从分片展开当前页 ± 1 页 */
+    if (IDX && IDX.chunk_size) {
+      const st = Math.max(0, (page - 1) * PAGE_SIZE - PAGE_SIZE);
+      const ed = Math.min(IDX.total, page * PAGE_SIZE + PAGE_SIZE);
+      const out = [];
+      for (let gi = st; gi < ed; gi++) {
+        const ci = Math.floor(gi / IDX.chunk_size);
+        const ch = chunkCache[ci];
+        if (ch) {
+          const item = ch[gi % IDX.chunk_size];
+          if (item) out.push(item);
+        }
+      }
+      if (out.length) return out;
+    }
+  } catch (e) { console.warn('seq', e); }
+  return [];
+}
+
+function playWithSeq(id, title, seq, pos) {
+  playSeq = (seq && seq.length) ? seq : [];
+  if (!playSeq.length) playSeq = [{ i: id, t: title || ('#' + id) }];
+  let p = playSeq.findIndex(x => String(x.i) === String(id));
+  if (p < 0 && pos !== undefined && pos >= 0 && pos < playSeq.length) p = pos;
+  playPos = p < 0 ? 0 : p;
+  play(id, title);
+}
+
+async function gotoRelative(delta) {
+  if (!playSeq.length) {
+    const q = currentSequence();
+    if (q.length) {
+      const idx = q.findIndex(x => String(x.i) === String(curVid));
+      if (idx >= 0) { playSeq = q; playPos = idx; }
+    }
+  }
+  if (!playSeq.length) { toast('当前列表无更多内容'); return; }
+  let np = playPos + delta;
+  if (np < 0) { toast('已经是第一个了'); return; }
+  if (np >= playSeq.length) { toast('已经是最后一个了'); return; }
+  const v = playSeq[np];
+  if (!v) return;
+  playPos = np;
+  await play(v.i, v.t);
+  toast(delta > 0 ? '下一部' : '上一部');
+}
+
+/* ---------- 滑动手势 ---------- */
+function bindSwipe() {
+  const player = document.getElementById('player');
+  if (!player || player.dataset.swipeBound === '1') return;
+  player.dataset.swipeBound = '1';
+
+  let sy = 0, sx = 0, st = 0, tracking = false;
+
+  const start = (e) => {
+    const t = e.touches ? e.touches[0] : e;
+    sy = t.clientY; sx = t.clientX; st = Date.now();
+    tracking = true;
+  };
+
+  const end = (e) => {
+    if (!tracking) return;
+    tracking = false;
+    const t = e.changedTouches ? e.changedTouches[0] : e;
+    const dy = t.clientY - sy;
+    const dx = t.clientX - sx;
+    const dt = Date.now() - st;
+    /* 只处理快速、明显的纵向滑动 */
+    if (dt > 800) return;
+    if (Math.abs(dy) < 70) return;
+    if (Math.abs(dy) < Math.abs(dx) * 1.6) return;
+    /* 避免在视频控件区误触 */
+    const tag = (e.target && e.target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'SELECT') return;
+
+    if (dy < 0) gotoRelative(1);    // 上滑 = 下一部
+    else gotoRelative(-1);          // 下滑 = 上一部
+  };
+
+  player.addEventListener('touchstart', start, { passive: true });
+  player.addEventListener('touchend', end, { passive: true });
+
+  /* 桌面端: 鼠标滚轮 + 方向键 */
+  player.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) < 60) return;
+    e.preventDefault();
+    gotoRelative(e.deltaY > 0 ? 1 : -1);
+  }, { passive: false });
+}
+
 /* ================= 播放器 ================= */
 let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
@@ -551,6 +671,7 @@ async function play(id, title) {
   document.getElementById('player').classList.add('on');
   document.body.style.overflow = 'hidden';
   document.getElementById('lvSel').innerHTML = '<option value="-1">自动</option>';
+  bindSwipe();
   await loadLine(0);
   if (history.replaceState) history.replaceState(null, '', '#play=' + id);
 }
@@ -793,6 +914,10 @@ async function boot() {
   document.getElementById('btnClose').onclick = closePlayer;
   document.getElementById('btnLine').onclick = () => loadLine((curLineIdx + 1) % AVAILABLE_LINES.length);
   document.getElementById('btnShare').onclick = () => shareVideo(curVid, curTitle);
+  const bPrev = document.getElementById('btnPrev');
+  const bNext = document.getElementById('btnNext');
+  if (bPrev) bPrev.onclick = () => gotoRelative(-1);
+  if (bNext) bNext.onclick = () => gotoRelative(1);
   document.getElementById('lvSel').onchange = function () {
     const v = +this.value;
     curLevel = v;
@@ -809,7 +934,11 @@ async function boot() {
   };
   window.addEventListener('hashchange', handleHash);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && document.getElementById('player').classList.contains('on')) closePlayer();
+    const on = document.getElementById('player').classList.contains('on');
+    if (!on) return;
+    if (e.key === 'Escape') closePlayer();
+    else if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); gotoRelative(1); }
+    else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); gotoRelative(-1); }
   });
 
   if (typeof initSyncButton === 'function') initSyncButton();

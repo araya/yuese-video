@@ -208,6 +208,8 @@ def main():
             os.system('python rebuild_data.py')
             os.system('python build_taxonomy.py')
             os.system('python build_recent.py')
+            print('[*] 生成每日更新列表...')
+            os.system('python build_daily.py')
         if do_push:
             os.system('python gh_push.py')
         return
@@ -242,6 +244,8 @@ def main():
     os.system('python build_taxonomy.py')
     print('\n[*] 重建最近更新...')
     os.system('python build_recent.py')
+    print('\n[*] 生成每日更新列表...')
+    os.system('python build_daily.py')
 
     if do_push:
         print('\n[*] 推送到 GitHub...')

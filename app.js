@@ -259,41 +259,62 @@ function renderCards(rows, baseIndex, showTime, showDate) {
 }
 
 
-/* ================= 最近更新 ================= */
-let recentCache = null;
+/* ================= 每日更新 ================= */
+let dailyCache = null;
 
 async function renderRecent(dayIdx) {
   mode = 'recent';
   pool = null; poolBase = 'obj';
-  document.getElementById('catbar').innerHTML = '';
   document.getElementById('chips').innerHTML = '';
   const list = document.getElementById('list');
   const pager = document.getElementById('pager');
 
-  if (!recentCache) {
-    list.innerHTML = '<div class="load">加载中…</div>';
-    try { recentCache = await (await fetch('data/recent.json')).json(); }
-    catch (e) { list.innerHTML = '<div class="empty">最近更新数据缺失</div>'; return; }
+  if (!dailyCache) {
+    list.innerHTML = '<div class="load">加载更新列表…</div>';
+    try { dailyCache = await (await fetch('data/daily.json')).json(); }
+    catch (e) { list.innerHTML = '<div class="empty">更新数据缺失</div>'; return; }
   }
 
-  /* 日期切换条 */
-  const days = recentCache;
-  document.getElementById('catbar').innerHTML = days.slice(0, 14).map((g, i) =>
-    '<button class="catbtn day' + (i === dayIdx ? ' ai' : '') + '" data-d="' + i + '">'
-    + g.date.slice(5) + '<i>' + g.count + '</i></button>').join('');
-  document.getElementById('catbar').querySelectorAll('.day').forEach(b => {
-    b.onclick = () => renderRecent(+b.dataset.d);
-  });
-
+  const days = dailyCache;
   const g = days[dayIdx];
   if (!g) { list.innerHTML = '<div class="empty">没有数据</div>'; return; }
 
-  const rows = g.items.map(x => ({ i: x.i, t: x.t, d: x.d, h: x.h, g: x.g, p: g.date }));
-  pool = rows; poolBase = 'obj'; page = 1;
-  renderCards(rows, 0, false, true);
-  pager.innerHTML =
-    '<div class="pmeta">' + g.date + ' · 共 ' + g.count + ' 部'
-    + (g.count > rows.length ? '（显示前 ' + rows.length + ' 部）' : '') + '</div>';
+  /* 日期导航条(显示 14 天, 超过用横滑) */
+  const start = Math.max(0, dayIdx - 3);
+  const win = days.slice(start, start + 14);
+  document.getElementById('catbar').innerHTML =
+    '<div class="daynav">'
+    + '<button class="dnav" id="dPrev"' + (dayIdx >= days.length - 1 ? ' disabled' : '') + '>‹ 更早</button>'
+    + '<div class="dayscroll">'
+    + win.map((x, i) => {
+        const real = start + i;
+        return '<button class="daybtn' + (real === dayIdx ? ' on' : '') + '" data-d="' + real + '">'
+          + x.date.slice(5) + '<i>' + x.count + '</i></button>';
+      }).join('')
+    + '</div>'
+    + '<button class="dnav" id="dNext"' + (dayIdx <= 0 ? ' disabled' : '') + '>更新 ›</button>'
+    + '</div>';
+
+  document.getElementById('catbar').querySelectorAll('.daybtn').forEach(b => {
+    b.onclick = () => renderRecent(+b.dataset.d);
+  });
+  const pv = document.getElementById('dPrev');
+  const nx = document.getElementById('dNext');
+  if (pv) pv.onclick = () => { if (dayIdx < days.length - 1) renderRecent(dayIdx + 1); };
+  if (nx) nx.onclick = () => { if (dayIdx > 0) renderRecent(dayIdx - 1); };
+
+  /* 当天列表 */
+  if (!g.items || !g.items.length) {
+    list.innerHTML = '<div class="empty">' + g.date + ' · 共 ' + g.count + ' 部'
+      + '<br><span style="font-size:12px;color:#374151">该日明细已归档，可用搜索查找</span></div>';
+    pager.innerHTML = '<div class="pmeta">' + g.date + ' · ' + g.count + ' 部</div>';
+  } else {
+    const rows = g.items.map(x => ({ i: x.i, t: x.t, d: x.d, h: x.h, g: x.g, p: g.date }));
+    pool = rows; poolBase = 'obj'; page = 1;
+    renderCards(rows, 0, false, true);
+    pager.innerHTML = '<div class="pmeta">' + g.date + ' · 共 ' + g.count + ' 部'
+      + (g.count > rows.length ? '（显示前 ' + rows.length + ' 部）' : '') + '</div>';
+  }
 
   if (!suppressHash && history.replaceState) {
     history.replaceState(null, '', '#recent=' + dayIdx);

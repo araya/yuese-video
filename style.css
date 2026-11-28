@@ -164,3 +164,21 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
 #syncTip{display:none;background:#171726;border:1px solid #26263a;
   border-left:3px solid #fbbf24;border-radius:8px;padding:9px 12px;
   margin-bottom:10px;font-size:12.5px;color:#d1d5db;line-height:1.5}
+
+/* ---------- 每日更新导航 ---------- */
+.daynav{display:flex;align-items:center;gap:8px;width:100%}
+.dnav{background:#171726;border:1px solid #26263a;color:#9ca3af;
+  border-radius:8px;padding:7px 10px;font-size:12px;cursor:pointer;
+  white-space:nowrap;flex:0 0 auto}
+.dnav:hover:not(:disabled){border-color:#fbbf24;color:#fbbf24}
+.dnav:disabled{opacity:.3;cursor:not-allowed}
+.dayscroll{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;
+  flex:1;min-width:0;padding:2px 0}
+.dayscroll::-webkit-scrollbar{display:none}
+.daybtn{flex:0 0 auto;background:#171726;border:1px solid #26263a;color:#9ca3af;
+  border-radius:9px;padding:6px 10px;font-size:12px;cursor:pointer;
+  display:flex;align-items:center;gap:4px;white-space:nowrap}
+.daybtn i{font-style:normal;font-size:9.5px;color:#4b5563;background:#0b0b14;
+  border-radius:5px;padding:1px 4px}
+.daybtn.on{background:#fbbf24;color:#111;border-color:#fbbf24;font-weight:700}
+.daybtn.on i{background:rgba(0,0,0,.18);color:#111}

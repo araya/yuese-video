@@ -1,32 +1,124 @@
-/* 月色视频 · 静态站前端 v2
- * 关键优化:
- *   - 严格分页: 每页 50 条, 只渲染当前页 DOM
- *   - 分片懒加载 + 内存缓存
- *   - 搜索: 索引分片流式扫描, 支持中断与进度
- *   - 播放: 实时调 switch_line 取 m3u8
+/* 月色视频 · v3
+ * 新增: 封面图(AES 解密 + 缓存) / 分类区(AI 独立) / 严格分页
  */
 const API = 'https://api.yueseglobal.com';
-const KEY = new TextEncoder().encode('LqzCOd16vnYhOHTz');
+const KEY_RESP = new TextEncoder().encode('LqzCOd16vnYhOHTz');
+const KEY_IMG = new TextEncoder().encode('yuese!niubia!666');
 const PAGE_SIZE = 50;
 
-let IDX = null;
+let IDX = null, TAX = null;
 let chunkCache = {};
 let allTags = [], allCats = [];
 let mode = 'latest';
-let page = 1;              // 当前页(1 起)
-let searchHits = null;     // 搜索结果数组(命中时用)
-let searchKW = '';
-let curTag = null;
+let page = 1;
+let pool = null;        // 当前视频池(索引数组或对象数组)
+let poolBase = 'idx';   // 'idx' = 全局下标; 'obj' = 已展开对象
+let curCat = null;
 let suppressHash = false;
 
-/* ---------- 加解密 & 请求 ---------- */
-async function aesDec(b64) {
-  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const k = await crypto.subtle.importKey('raw', KEY, { name: 'AES-CBC' }, false, ['decrypt']);
-  const buf = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: KEY }, k, raw);
-  return JSON.parse(new TextDecoder().decode(buf));
+/* ---------------- 解密 ---------------- */
+async function aesDec(keyBytes, ivBytes, data) {
+  const k = await crypto.subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['decrypt']);
+  const buf = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: ivBytes }, k, data);
+  return new Uint8Array(buf);
 }
 
+/* 接口响应解密 */
+async function decResp(b64) {
+  const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const out = await aesDec(KEY_RESP, KEY_RESP, raw);
+  return JSON.parse(new TextDecoder().decode(out));
+}
+
+/* 图片解密: 前 16 字节为 IV, 其余为密文 */
+const imgCache = new Map();     // url -> objectURL
+const imgPending = new Map();
+let imgQueue = [], imgRunning = 0;
+const IMG_CONCURRENCY = 4;
+
+async function decryptImg(url) {
+  if (imgCache.has(url)) return imgCache.get(url);
+  if (imgPending.has(url)) return imgPending.get(url);
+
+  const p = (async () => {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) return null;
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.length < 32) return null;
+      const iv = buf.slice(0, 16);
+      let body = buf.slice(16);
+      body = body.slice(0, Math.floor(body.length / 16) * 16);
+      const step1 = await aesDec(KEY_IMG, iv, body);
+      /* 去 PKCS7 填充 */
+      let end = step1.length;
+      const pad = step1[end - 1];
+      if (pad > 0 && pad <= 16 && pad <= end) end -= pad;
+      const plain = step1.slice(0, end);
+      if (plain[0] !== 0xFF || plain[1] !== 0xD8) return null;   // 只接受 JPEG
+      const blob = new Blob([plain], { type: 'image/jpeg' });
+      const objUrl = URL.createObjectURL(blob);
+      imgCache.set(url, objUrl);
+      if (imgCache.size > 400) {
+        const first = imgCache.keys().next().value;
+        URL.revokeObjectURL(imgCache.get(first));
+        imgCache.delete(first);
+      }
+      return objUrl;
+    } catch (e) {
+      return null;
+    } finally {
+      imgPending.delete(url);
+    }
+  })();
+  imgPending.set(url, p);
+  return p;
+}
+
+/* 图片懒加载队列 */
+const imgObserver = new IntersectionObserver(entries => {
+  entries.forEach(en => {
+    if (en.isIntersecting) {
+      imgObserver.unobserve(en.target);
+      loadImgInto(en.target);
+    }
+  });
+}, { rootMargin: '600px' });
+
+async function loadImgInto(el) {
+  const url = el.dataset.src;
+  if (!url || el.classList.contains('loaded') || el.dataset.loading === '1') return;
+  el.dataset.loading = '1';
+  imgQueue.push({ el, url });
+  pumpImg();
+}
+
+/* 兜底: 首屏前 N 个直接用 fetch, 不等 observer */
+function eagerLoad(limit) {
+  const els = document.querySelectorAll('.thumb[data-src]');
+  for (let i = 0; i < Math.min(limit, els.length); i++) {
+    const el = els[i];
+    const r = el.getBoundingClientRect();
+    if (r.top < window.innerHeight + 800) loadImgInto(el);
+  }
+}
+
+function pumpImg() {
+  while (imgRunning < IMG_CONCURRENCY && imgQueue.length) {
+    const job = imgQueue.shift();
+    imgRunning++;
+    decryptImg(job.url).then(objUrl => {
+      if (objUrl && job.el.isConnected) {
+        job.el.style.backgroundImage = 'url("' + objUrl + '")';
+        job.el.classList.add('loaded');
+      }
+      imgRunning--;
+      pumpImg();
+    });
+  }
+}
+
+/* ---------------- 接口 ---------------- */
 async function api(path, data) {
   const r = await fetch(API + '/' + path, {
     method: 'POST',
@@ -36,12 +128,12 @@ async function api(path, data) {
   const j = await r.json();
   let c = j.content;
   if (c && typeof c === 'object' && c.encrypt === 1) {
-    try { c = await aesDec(c.encryptData); } catch (e) { c = null; }
+    try { c = await decResp(c.encryptData); } catch (e) { c = null; }
   }
   return { error: j.error, message: j.message, content: c };
 }
 
-/* ---------- 工具 ---------- */
+/* ---------------- 工具 ---------------- */
 const fmt = s => { s = +s || 0; return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 const esc = s => String(s || '').replace(/[<>&"]/g, m => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[m]));
 
@@ -54,37 +146,54 @@ async function chunk(n) {
   return d;
 }
 
-/* 取全局第 idx 条(0 起) */
-async function getByIndex(idx) {
-  if (idx < 0 || idx >= IDX.total) return null;
+async function getByIdx(idx) {
   const ci = Math.floor(idx / IDX.chunk_size);
   const rows = await chunk(ci);
   return rows[idx % IDX.chunk_size] || null;
 }
 
-/* ---------- 列表渲染(仅当前页) ---------- */
-function renderPage(rows, baseIndex) {
+/* 图片线路(取第一条可用) */
+let IMG_HOST = 'https://tp.fdhxwp.com/contents/';
+
+function imgUrl(v) {
+  if (!v || !v.g) return '';
+  return IMG_HOST + v.g;
+}
+
+/* ---------------- 列表渲染 ---------------- */
+function renderCards(rows, baseIndex) {
   const list = document.getElementById('list');
   const frag = document.createDocumentFragment();
   rows.forEach((v, k) => {
     if (!v) return;
-    const d = document.createElement('div');
-    d.className = 'item';
+    const card = document.createElement('div');
+    card.className = 'card';
     const n = baseIndex + k + 1;
-    d.innerHTML = '<span class="no">' + n + '</span>'
-      + '<span class="ttl">' + esc(v.t) + (v.h ? '<span class="hd">HD</span>' : '') + '</span>'
-      + '<span class="dur">' + fmt(v.d) + '</span>';
-    d.onclick = () => play(v.i, v.t);
-    frag.appendChild(d);
+    card.innerHTML =
+      '<div class="thumb" data-src="' + esc(imgUrl(v)) + '">'
+      + '<span class="dur-badge">' + fmt(v.d) + '</span>'
+      + (v.h ? '<span class="hd-badge">HD</span>' : '')
+      + '</div>'
+      + '<div class="cbody">'
+      + '<div class="cttl">' + esc(v.t) + '</div>'
+      + '<div class="cmeta">#' + n + '</div>'
+      + '</div>';
+    card.onclick = () => play(v.i, v.t);
+    const th = card.querySelector('.thumb');
+    if (th && th.dataset.src) imgObserver.observe(th);
+    frag.appendChild(card);
   });
   list.innerHTML = '';
   list.appendChild(frag);
   renderPager();
+  /* 渲染后立即触发可见区域的图片 */
+  setTimeout(() => eagerLoad(30), 30);
 }
 
+/* ---------------- 分页 ---------------- */
 function renderPager() {
   const el = document.getElementById('pager');
-  const total = searchHits ? searchHits.length : IDX.total;
+  const total = pool ? pool.length : IDX.total;
   const maxPage = Math.ceil(total / PAGE_SIZE) || 1;
   const cur = page;
 
@@ -104,53 +213,107 @@ function renderPager() {
     '<button class="pg nav" id="pPrev"' + (cur <= 1 ? ' disabled' : '') + '>上一页</button>'
     + '<span class="pgs">' + btns + '</span>'
     + '<button class="pg nav" id="pNext"' + (cur >= maxPage ? ' disabled' : '') + '>下一页</button>'
-    + '<div class="pmeta">第 ' + cur + ' / ' + maxPage + ' 页 · 共 ' + total.toLocaleString() + ' 部</div>';
+    + '<div class="pmeta">第 ' + cur + ' / ' + maxPage.toLocaleString()
+    + ' 页 · 共 ' + total.toLocaleString() + ' 部</div>';
 
-  el.querySelectorAll('.pg[data-p]').forEach(b => {
-    b.onclick = () => gotoPage(+b.dataset.p);
-  });
+  el.querySelectorAll('.pg[data-p]').forEach(b => { b.onclick = () => gotoPage(+b.dataset.p); });
   const prev = document.getElementById('pPrev');
   const next = document.getElementById('pNext');
   if (prev) prev.onclick = () => { if (cur > 1) gotoPage(cur - 1); };
   if (next) next.onclick = () => { if (cur < maxPage) gotoPage(cur + 1); };
+
+  el.querySelectorAll('.pg[data-p]').forEach(b => {
+    b.onclick = () => { gotoPage(+b.dataset.p); };
+  });
 }
 
 async function gotoPage(p) {
   page = p;
   if (!suppressHash && history.replaceState) {
-    history.replaceState(null, '', searchHits ? ('#q=' + encodeURIComponent(searchKW)) : ('#page=' + p));
+    let h = '#page=' + p;
+    if (curCat) h = '#cat=' + curCat + '&page=' + p;
+    history.replaceState(null, '', h);
   }
-  const list = document.getElementById('list');
-  if (p > 1 || !suppressHash) window.scrollTo({ top: 0, behavior: 'smooth' });
-  list.innerHTML = '<div class="load">加载第 ' + p + ' 页…</div>';
+  if (p > 1) window.scrollTo({ top: 0, behavior: 'smooth' });
 
-  if (searchHits) {
-    const s = (p - 1) * PAGE_SIZE;
-    renderPage(searchHits.slice(s, s + PAGE_SIZE), s);
+  const list = document.getElementById('list');
+  list.innerHTML = '<div class="load">加载中…</div>';
+  const start = (p - 1) * PAGE_SIZE;
+
+  if (pool && poolBase === 'obj') {
+    renderCards(pool.slice(start, start + PAGE_SIZE), start);
     return;
   }
 
-  const start = (p - 1) * PAGE_SIZE;
-  const ci = Math.floor(start / IDX.chunk_size);
-  const rows = await chunk(ci);
-  const off = start % IDX.chunk_size;
-  let slice = rows.slice(off, off + PAGE_SIZE);
-  /* 跨分片补齐 */
-  if (slice.length < PAGE_SIZE) {
-    const more = await chunk(ci + 1);
-    slice = slice.concat(more.slice(0, PAGE_SIZE - slice.length));
+  /* 按下标池(全局或分类索引) */
+  const seq = pool || null;
+  const rows = [];
+  if (seq) {
+    for (let i = start; i < Math.min(start + PAGE_SIZE, seq.length); i++) {
+      const v = await getByIdx(seq[i]);
+      if (v) rows.push(v);
+    }
+  } else {
+    const ci = Math.floor(start / IDX.chunk_size);
+    const off = start % IDX.chunk_size;
+    const ch = await chunk(ci);
+    let slice = ch.slice(off, off + PAGE_SIZE);
+    if (slice.length < PAGE_SIZE) {
+      const more = await chunk(ci + 1);
+      slice = slice.concat(more.slice(0, PAGE_SIZE - slice.length));
+    }
+    rows.push(...slice);
   }
-  renderPage(slice, start);
+  renderCards(rows, start);
 }
 
-/* ---------- 搜索 ---------- */
+/* ---------------- 分类区 ---------------- */
+async function openCat(key) {
+  if (!TAX && TAX !== false) {
+    try { TAX = await (await fetch('data/taxonomy.json')).json(); }
+    catch (e) { TAX = false; }
+  }
+  curCat = key;
+  const c = TAX && TAX[key];
+  if (!c) { document.getElementById('list').innerHTML = '<div class="empty">分类数据缺失</div>'; return; }
+  pool = c.idx;
+  poolBase = 'idx';
+  page = 1;
+  document.getElementById('chips').innerHTML = '';
+  document.getElementById('catbar').innerHTML =
+    '<span class="catnow">' + esc(c.name) + ' · ' + c.idx.length.toLocaleString() + ' 部</span>'
+    + '<button class="catclear" id="catClear">全部</button>';
+  document.getElementById('catClear').onclick = () => {
+    curCat = null; pool = null; poolBase = 'idx';
+    document.getElementById('catbar').innerHTML = '';
+    gotoPage(1);
+  };
+  await gotoPage(1);
+}
+
+function renderCatChips() {
+  if (!TAX) return;
+  const el = document.getElementById('catbar');
+  const order = ['ai', 'anime', 'cg3d', 'cn', 'jp', 'west', 'selfie', 'gossip', 'amateur', 'pro', 'hd', 'long', 'short'];
+  el.innerHTML = order.filter(k => TAX[k] && TAX[k].idx.length)
+    .map(k => '<button class="catbtn' + (k === 'ai' ? ' ai' : '') + '" data-c="' + k + '">'
+      + esc(TAX[k].name) + '<i>' + TAX[k].idx.length.toLocaleString() + '</i></button>').join('');
+  el.querySelectorAll('.catbtn').forEach(b => {
+    b.onclick = () => openCat(b.dataset.c);
+  });
+}
+
+/* ---------------- 搜索 ---------------- */
+let searchHits = null, searchKW = '';
+
 async function doSearch(kw) {
   searchKW = kw;
+  curCat = null;
+  document.getElementById('catbar').innerHTML = '';
   const key = kw.toLowerCase();
   const list = document.getElementById('list');
   document.getElementById('pager').innerHTML = '';
 
-  /* 纯数字 -> 直接播放 */
   if (/^\d{4,}$/.test(kw)) { play(+kw, '视频 #' + kw); return; }
 
   list.innerHTML = '<div class="load">搜索中…<div id="sprog" style="font-size:12px;color:#6b7280;margin-top:8px"></div></div>';
@@ -164,46 +327,41 @@ async function doSearch(kw) {
     }
     const pg = document.getElementById('sprog');
     if (pg && ci % 5 === 0) {
-      pg.textContent = '已扫描 ' + ci + '/' + IDX.chunks + ' 片 · 命中 ' + hits.length
-        + (hits.length >= 500 ? '（已达上限，可加长关键词）' : '');
+      pg.textContent = '已扫描 ' + ci + '/' + IDX.chunks + ' 片 · 命中 ' + hits.length;
     }
-    if (hits.length >= 500) break;
+    if (hits.length >= 800) break;
   }
 
   const ms = Math.round(performance.now() - t0);
   if (hits.length) {
     searchHits = hits;
+    pool = hits;
+    poolBase = 'obj';
     page = 1;
-    renderPage(hits.slice(0, PAGE_SIZE), 0);
+    renderCards(hits.slice(0, PAGE_SIZE), 0);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
-      '<div class="pmeta">搜索「' + esc(kw) + '」命中 ' + hits.length + ' 部 · ' + ms + 'ms</div>');
+      '<div class="pmeta">「' + esc(kw) + '」命中 ' + hits.length + ' 部 · ' + ms + 'ms</div>');
     return;
   }
 
-  /* 本地没结果 -> 线上放大搜索 */
   list.innerHTML = '<div class="load">本地无结果，转在线搜索…</div>';
   const r = await api('videos/search', { keyword: kw, page: 1, size: 100 });
-  const rows = ((r.content || {}).data || []).map(x => ({ i: x.video_id, t: x.title, d: x.duration, h: x.is_hd }));
+  const rows = ((r.content || {}).data || []).map(x => ({
+    i: x.video_id, t: x.title, d: x.duration, h: x.is_hd,
+    g: (x.video_img || '').replace(/^https?:\/\/[^/]+\/contents\//, '')
+  }));
   if (rows.length) {
-    searchHits = rows;
-    page = 1;
-    renderPage(rows.slice(0, PAGE_SIZE), 0);
+    searchHits = rows; pool = rows; poolBase = 'obj'; page = 1;
+    renderCards(rows.slice(0, PAGE_SIZE), 0);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
       '<div class="pmeta">在线命中 ' + rows.length + ' 部</div>');
   } else {
-    searchHits = null;
+    searchHits = null; pool = null;
     list.innerHTML = '<div class="empty">没有找到「' + esc(kw) + '」</div>';
-    document.getElementById('pager').innerHTML = '';
   }
 }
 
-function exitSearch() {
-  searchHits = null;
-  searchKW = '';
-  document.getElementById('kw').value = '';
-}
-
-/* ---------- 播放 ---------- */
+/* ---------------- 播放 ---------------- */
 let hls = null, curLine = 0, curVid = null;
 
 async function play(id, title) {
@@ -231,8 +389,7 @@ async function loadLine(line) {
 
   const v = document.getElementById('v');
   if (hls) { hls.destroy(); hls = null; }
-  v.removeAttribute('src');
-  v.load();
+  v.removeAttribute('src'); v.load();
 
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({ maxBufferLength: 30 });
@@ -243,8 +400,7 @@ async function loadLine(line) {
       if (d && d.fatal) document.getElementById('pinfo').textContent = '播放错误(' + d.type + ')，请换线路';
     });
   } else {
-    v.src = url;
-    v.play().catch(() => {});
+    v.src = url; v.play().catch(() => {});
   }
 }
 
@@ -257,7 +413,7 @@ function closePlayer() {
   if (history.replaceState) history.replaceState(null, '', location.pathname);
 }
 
-/* ---------- 标签/分类 ---------- */
+/* ---------------- 标签 ---------------- */
 function showChips(items, label) {
   const el = document.getElementById('chips');
   el.innerHTML = '<span class="chip-hd">' + label + '</span>' + items.map(x =>
@@ -273,8 +429,8 @@ function showChips(items, label) {
 }
 
 async function filterTag(tagId, name) {
-  curTag = { id: tagId, n: name };
-  searchHits = null;
+  curCat = null;
+  document.getElementById('catbar').innerHTML = '';
   page = 1;
   document.getElementById('list').innerHTML = '<div class="load">筛选「' + esc(name) + '」…</div>';
   document.getElementById('pager').innerHTML = '';
@@ -284,10 +440,13 @@ async function filterTag(tagId, name) {
     const r2 = await api('videos/search', { keyword: name, page: 1, size: 100 });
     rows = (r2.content || {}).data || [];
   }
-  const m = rows.map(x => ({ i: x.video_id, t: x.title, d: x.duration, h: x.is_hd }));
+  const m = rows.map(x => ({
+    i: x.video_id, t: x.title, d: x.duration, h: x.is_hd,
+    g: (x.video_img || '').replace(/^https?:\/\/[^/]+\/contents\//, '')
+  }));
   if (m.length) {
-    searchHits = m;
-    renderPage(m.slice(0, PAGE_SIZE), 0);
+    pool = m; poolBase = 'obj';
+    renderCards(m.slice(0, PAGE_SIZE), 0);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
       '<div class="pmeta">「' + esc(name) + '」' + m.length + ' 部</div>');
   } else {
@@ -295,17 +454,22 @@ async function filterTag(tagId, name) {
   }
 }
 
-/* ---------- 启动 ---------- */
+/* ---------------- 启动 ---------------- */
 async function handleHash() {
   const h = location.hash;
-  let m = h.match(/play=(\d+)/);
+  let m;
+  m = h.match(/play=(\d+)/);
   if (m) { await play(+m[1], '视频 #' + m[1]); return; }
-  m = h.match(/(?:page|p)=(\d+)/);
+
+  m = h.match(/cat=([a-z0-9]+)/);
   if (m) {
-    const p = Math.min(Math.max(1, +m[1]), Math.ceil((searchHits ? searchHits.length : IDX.total) / PAGE_SIZE));
-    await gotoPage(p);
+    const pm = h.match(/page=(\d+)/);
+    await openCat(m[1]);
+    if (pm && +pm[1] > 1) { suppressHash = true; await gotoPage(+pm[1]); suppressHash = false; }
     return;
   }
+  m = h.match(/page=(\d+)/);
+  if (m) { await gotoPage(+m[1]); return; }
   m = h.match(/q=([^&]+)/);
   if (m) {
     const kw = decodeURIComponent(m[1].replace(/\+/g, ' '));
@@ -321,6 +485,10 @@ async function boot() {
     document.getElementById('list').innerHTML = '<div class="empty">数据加载失败</div>';
     return;
   }
+  try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
+  document.getElementById('stat').textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
+
+  renderCatChips();
 
   document.querySelector('nav').addEventListener('click', async e => {
     const t = e.target.closest('.tab');
@@ -329,7 +497,11 @@ async function boot() {
     t.classList.add('on');
     mode = t.dataset.v;
     document.getElementById('chips').innerHTML = '';
-    exitSearch();
+    curCat = null;
+    pool = null; poolBase = 'idx';
+    document.getElementById('kw').value = '';
+    document.getElementById('catbar').innerHTML = '';
+    renderCatChips();
     page = 1;
 
     if (mode === 'latest') {
@@ -349,7 +521,8 @@ async function boot() {
         const rows = await chunk(ci);
         idxs.forEach(i => { const r = rows[i % rows.length]; if (r) out.push(r); });
       }
-      renderPage(out, 0);
+      pool = out; poolBase = 'obj';
+      renderCards(out, 0);
       document.getElementById('pager').innerHTML = '<div class="pmeta">随机 60 部 · 刷新再抽</div>';
     } else if (mode === 'tags') {
       if (!allTags.length) allTags = await (await fetch('data/tags.json')).json();
@@ -357,16 +530,16 @@ async function boot() {
       document.getElementById('pager').innerHTML = '';
       showChips(allTags.map(t => ({ id: t.id, n: t.n, c: t.c })), '全部标签 ' + allTags.length + ' 个');
     } else if (mode === 'cats') {
-      if (!allCats.length) allCats = await (await fetch('data/categories.json')).json();
       document.getElementById('list').innerHTML = '';
       document.getElementById('pager').innerHTML = '';
-      showChips(allCats.map(c => ({ id: c.category_id, n: c.title })), '全部分类 ' + allCats.length + ' 个');
+      renderCatChips();
     }
   });
 
   document.getElementById('btnSearch').onclick = () => {
     const kw = document.getElementById('kw').value.trim();
-    if (kw) doSearch(kw); else { exitSearch(); gotoPage(1); }
+    if (kw) doSearch(kw);
+    else { pool = null; poolBase = 'idx'; gotoPage(1); }
   };
   document.getElementById('kw').addEventListener('keydown', e => {
     if (e.key === 'Enter') {
@@ -381,8 +554,7 @@ async function boot() {
     if (e.key === 'Escape' && document.getElementById('player').classList.contains('on')) closePlayer();
   });
 
-  // 有 hash 时优先按 hash 渲染, 否则默认第 1 页
-  if (location.hash && /play=|page=|p=|q=/.test(location.hash)) {
+  if (location.hash && /play=|page=|cat=|q=/.test(location.hash)) {
     await handleHash();
   } else {
     await gotoPage(1);

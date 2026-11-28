@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="description" content="17 万部视频在线观看，支持搜索与分页">
+<meta name="description" content="17 万部视频在线观看，支持搜索、分页与分类">
 <title>月色视频 · 在线观看</title>
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
 <header>
   <div class="topbar">
     <div class="logo">月色<span>视频</span></div>
-    <div class="badge" id="stat">17 万部</div>
+    <div class="badge" id="stat">—</div>
   </div>
   <div class="search">
     <input id="kw" type="search" placeholder="搜索片名，或直接输入视频ID" autocomplete="off" enterkeyhint="search">
@@ -28,12 +28,13 @@
 
 <nav id="tabs">
   <button class="tab on" data-v="latest">最新</button>
-  <button class="tab" data-v="tags">标签</button>
   <button class="tab" data-v="cats">分类</button>
+  <button class="tab" data-v="tags">标签</button>
   <button class="tab" data-v="random">随机</button>
 </nav>
 
 <main>
+  <div id="catbar"></div>
   <div id="chips"></div>
   <div id="list"></div>
   <div id="pager"></div>

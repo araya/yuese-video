@@ -672,12 +672,18 @@ function bindSwipe() {
 
 /* ================= 连播 ================= */
 const AUTONEXT_KEY = 'ys_autonext';
-let autoNextOn = localStorage.getItem(AUTONEXT_KEY) !== '0';   // 默认开
+let autoNextOn = (function () {
+  try {
+    const v = getSet().autoNext;
+    return v === undefined ? true : !!v;
+  } catch (e) { return true; }
+})();
 let nextTimer = null;
 
 function setAutoNext(on) {
   autoNextOn = on;
   localStorage.setItem(AUTONEXT_KEY, on ? '1' : '0');
+  try { saveSet({ autoNext: on }); } catch (e) {}
   const b = document.getElementById('btnAuto');
   if (b) {
     b.textContent = on ? '连播' : '单集';
@@ -759,16 +765,45 @@ function initAutoNext() {
 }
 
 
-/* ================= 长按快进/快退 (±15s) ================= */
+
+/* ---------- 设置读取 ---------- */
+function curHoldSpeed() {
+  try { return Number(getSet().holdSpeed) || 2; } catch (e) { return 2; }
+}
+function curSeekSec() {
+  try { return Number(getSet().seekSec) || 15; } catch (e) { return 15; }
+}
+function curQuality() {
+  try { return getSet().defaultQuality; } catch (e) { return -2; }
+}
+
+function showSpeedBadge(sp) {
+  let el = document.getElementById('speedBadge');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'speedBadge';
+    document.getElementById('player').appendChild(el);
+  }
+  el.textContent = sp + '× 倍速播放中';
+  el.classList.add('on');
+}
+function hideSpeedBadge() {
+  const el = document.getElementById('speedBadge');
+  if (el) el.classList.remove('on');
+}
+
+/* ================= 长按 (±15s) ================= */
 function initHoldSeek() {
   const player = document.getElementById('player');
   const v = document.getElementById('v');
   if (!player || !v || player.dataset.holdBound === '1') return;
   player.dataset.holdBound = '1';
 
-  const SEC = 15;          // 每次跳 15 秒
+  const SEC = curSeekSec();   // 每次跳转秒数(来自设置)
   const HOLD_MS = 320;     // 长按判定时间
-  let timer = null, holding = false, sx = 0, sy = 0, zone = null;
+  let timer = null, holding = false, sx = 0, sy = 0, zone = null, wasPlaying = false;
+  let suppressClickUntil = 0;
+  let speedBefore = 1;
 
   /* 判定点击区域: 左 40% 快退, 右 40% 快进, 中间不动 */
   const zoneOf = (clientX) => {
@@ -787,9 +822,9 @@ function initHoldSeek() {
     zone = z;
     timer = setTimeout(() => {
       holding = true;
-      doSeek(zone, SEC);
-      /* 长按持续: 每 500ms 再跳一次 */
-      timer = setInterval(() => doSeek(zone, SEC), 500);
+      wasPlaying = !v.paused;
+      v.controls = false;
+      startSpeed();            /* 长按 = 倍速播放 */
     }, HOLD_MS);
   };
 
@@ -803,14 +838,34 @@ function initHoldSeek() {
     } catch (e) {}
   };
 
+  /* 长按 = 倍速播放(不跳转) */
+  const startSpeed = () => {
+    speedBefore = v.playbackRate || 1;
+    try { v.playbackRate = curHoldSpeed(); } catch (e) {}
+    v.play().catch(function () {});
+    showSpeedBadge(curHoldSpeed());
+  };
+
+  const stopSpeed = () => {
+    try { v.playbackRate = speedBefore || 1; } catch (e) {}
+    hideSpeedBadge();
+  };
+
   const end = (e) => {
     if (timer) { clearTimeout(timer); clearInterval(timer); timer = null; }
     const wasHolding = holding;
     holding = false;
     zone = null;
     if (wasHolding) {
-      /* 长按结束后不触发播放/暂停 */
-      e.preventDefault && e.preventDefault();
+      stopSpeed();             /* 恢复原速 */
+      try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
+      /* 原生控件可能在松开时暂停, 强制恢复播放 */
+      setTimeout(() => {
+        if (v.paused) v.play().catch(function () {});
+        v.controls = true;
+      }, 60);
+      /* 吞掉紧随其后的 click 事件 */
+      suppressClickUntil = Date.now() + 400;
     }
     hideSeekTip();
   };
@@ -830,10 +885,21 @@ function initHoldSeek() {
     }
   };
 
-  player.addEventListener('touchstart', begin, { passive: true });
+  /* 触屏: 不 passive, 长按生效后可阻止默认控件 */
+  player.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    if (zoneOf(t.clientX)) {
+      e.preventDefault();          // 阻止原生控件弹出
+    }
+    begin(e);
+  }, { passive: false });
   player.addEventListener('touchend', end, { passive: false });
-  player.addEventListener('touchcancel', end, { passive: true });
+  player.addEventListener('touchcancel', end, { passive: false });
   player.addEventListener('touchend', tapHandler, { passive: true });
+  player.addEventListener('touchmove', (e) => {
+    /* 长按中手指轻微移动不打断 */
+    if (holding) e.preventDefault();
+  }, { passive: false });
 
   /* 桌面: 鼠标长按 */
   player.addEventListener('mousedown', (e) => {
@@ -842,6 +908,14 @@ function initHoldSeek() {
   });
   player.addEventListener('mouseup', end);
   player.addEventListener('mouseleave', end);
+
+  /* 吞掉长按后产生的 click(防原生控件暂停) */
+  player.addEventListener('click', function (e) {
+    if (Date.now() < suppressClickUntil) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
 
   /* 键盘: ← → = ±15s */
   document.addEventListener('keydown', (e) => {
@@ -935,7 +1009,13 @@ async function loadLine(idx) {
       renderLevels();   /* 内部会把 curLevel 设为最高档 */
       if (curLevel >= 0) { try { hls.currentLevel = curLevel; } catch (err) {} }
       if (resumeAt > 1) { try { v.currentTime = resumeAt; } catch (err) {} }
-      v.play().catch(() => {});
+      v.muted = false;
+      v.play().catch(() => {
+        /* 自动播放被浏览器拦截: 静音重试, 用户一点就恢复声音 */
+        v.muted = true;
+        v.play().catch(() => {});
+        toast('已静音播放，点屏幕右侧恢复声音');
+      });
       /* 超时兜底: 12 秒内未开始播放则换下一条线路 */
       clearTimeout(window.__lineTimer);
       window.__lineTimer = setTimeout(() => {
@@ -973,14 +1053,26 @@ function renderLevels() {
   sel.innerHTML = sorted.map(x => '<option value="' + x.i + '">'
     + (x.h ? x.h + 'p' : Math.round(x.b / 1000) + 'k') + '</option>').join('')
     + '<option value="-1">自动</option>';
-  /* 默认锁定最高清晰度(排序后第一项) */
-  const best = sorted[0];
-  if (best) {
-    curLevel = best.i;
-    sel.value = String(best.i);
-    if (hls) { try { hls.currentLevel = best.i; } catch (e) {} }
-  } else {
+  /* 按设置选择默认清晰度 */
+  const q = curQuality();
+  if (q === -1) {
+    curLevel = -1;
     sel.value = '-1';
+    if (hls) { try { hls.currentLevel = -1; } catch (e) {} }
+  } else if (q >= 0 && levels[q]) {
+    curLevel = q;
+    sel.value = String(q);
+    if (hls) { try { hls.currentLevel = q; } catch (e) {} }
+  } else {
+    /* -2 或无效值: 最高档 */
+    const best = sorted[0];
+    if (best) {
+      curLevel = best.i;
+      sel.value = String(best.i);
+      if (hls) { try { hls.currentLevel = best.i; } catch (e) {} }
+    } else {
+      sel.value = '-1';
+    }
   }
 }
 
@@ -1168,6 +1260,9 @@ async function boot() {
   });
 
   if (typeof initSyncButton === 'function') initSyncButton();
+  const sb = document.getElementById('btnSet');
+  if (sb) sb.onclick = function () { openSettings(); };
+  if (typeof applySettings === 'function') applySettings();
 
   if (location.hash && /play=|page=|cat=|q=|history|random|recent/.test(location.hash)) await handleHash();
   else await gotoPage(1);

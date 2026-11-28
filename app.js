@@ -7,7 +7,7 @@ const KEY_RESP = new TextEncoder().encode('LqzCOd16vnYhOHTz');
 const KEY_IMG = new TextEncoder().encode('yuese!niubia!666');
 const PAGE_SIZE = 50;
 const GATE_KEY = '666';
-const AVAILABLE_LINES = [0, 1, 3];      // 线路2 恒不可用，已剔除
+const AVAILABLE_LINES = [0, 1];        // 实测: 0=usa-playstation, 1=you-hu; idx2不存在, idx3域名DNS污染
 
 /* ================= 启动门禁 ================= */
 function gateCheck() {
@@ -410,7 +410,7 @@ async function play(id, title) {
   document.getElementById('pinfo').textContent = '取播放地址中…';
   document.getElementById('player').classList.add('on');
   document.body.style.overflow = 'hidden';
-  document.getElementById('lvSel').innerHTML = '<option>自动</option>';
+  document.getElementById('lvSel').innerHTML = '<option value="-1">自动</option>';
   await loadLine(0);
   if (history.replaceState) history.replaceState(null, '', '#play=' + id);
 }
@@ -447,9 +447,9 @@ async function loadLine(idx) {
     hls.attachMedia(v);
     hls.on(Hls.Events.MANIFEST_PARSED, (e, data) => {
       levels = data.levels || [];
-      renderLevels();
-      if (resumeAt > 1) { try { v.currentTime = resumeAt; } catch (err) {} }
+      renderLevels();   /* 内部会把 curLevel 设为最高档 */
       if (curLevel >= 0) { try { hls.currentLevel = curLevel; } catch (err) {} }
+      if (resumeAt > 1) { try { v.currentTime = resumeAt; } catch (err) {} }
       v.play().catch(() => {});
       /* 超时兜底: 12 秒内未开始播放则换下一条线路 */
       clearTimeout(window.__lineTimer);
@@ -475,19 +475,28 @@ async function loadLine(idx) {
   } else {
     v.src = url;
     v.play().catch(() => {});
-    document.getElementById('lvSel').innerHTML = '<option>自动</option>';
+    document.getElementById('lvSel').innerHTML = '<option value="-1">自动</option>';
   }
 }
 
 function renderLevels() {
   const sel = document.getElementById('lvSel');
-  if (!levels.length) { sel.innerHTML = '<option>自动</option>'; return; }
+  if (!levels.length) { sel.innerHTML = '<option value="-1">自动</option>'; return; }
+  /* 按清晰度从高到低排序 */
   const sorted = levels.map((l, i) => ({ i, h: l.height || 0, b: l.bitrate || 0 }))
     .sort((a, b) => b.h - a.h);
-  sel.innerHTML = '<option value="-1">自动</option>'
-    + sorted.map(x => '<option value="' + x.i + '">'
-      + (x.h ? x.h + 'p' : Math.round(x.b / 1000) + 'k') + '</option>').join('');
-  sel.value = '-1';
+  sel.innerHTML = sorted.map(x => '<option value="' + x.i + '">'
+    + (x.h ? x.h + 'p' : Math.round(x.b / 1000) + 'k') + '</option>').join('')
+    + '<option value="-1">自动</option>';
+  /* 默认锁定最高清晰度(排序后第一项) */
+  const best = sorted[0];
+  if (best) {
+    curLevel = best.i;
+    sel.value = String(best.i);
+    if (hls) { try { hls.currentLevel = best.i; } catch (e) {} }
+  } else {
+    sel.value = '-1';
+  }
 }
 
 function closePlayer() {

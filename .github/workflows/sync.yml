@@ -1,0 +1,92 @@
+name: 同步源站更新
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '同步模式'
+        required: true
+        default: 'incremental'
+        type: choice
+        options:
+          - incremental
+          - full
+  schedule:
+    # 每天 UTC 20:00 = 北京时间 04:00
+    - cron: '0 20 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yuese-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 依赖
+        run: |
+          python -m pip install --quiet --upgrade pip
+          pip install --quiet requests pycryptodome
+
+      - name: 安装脚本
+        run: |
+          mkdir -p tools
+          for f in sync.py rebuild_data.py build_taxonomy.py build_recent.py timeline.py; do
+            if [ -f "tools/$f" ]; then
+              cp "tools/$f" .
+            fi
+          done
+          ls -1 *.py
+
+      - name: 执行同步
+        env:
+          MODE: ${{ github.event.inputs.mode || 'incremental' }}
+        run: |
+          set -o pipefail
+          if [ "$MODE" = "full" ]; then
+            python sync.py --full 2>&1 | tee /tmp/sync.log
+          else
+            python sync.py 2>&1 | tee /tmp/sync.log
+          fi
+
+      - name: 提交
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then
+            echo "CHANGED=false" >> $GITHUB_ENV
+            echo "无变更"
+          else
+            echo "CHANGED=true" >> $GITHUB_ENV
+            git commit -m "chore(sync): 源站更新 $(date -u +'%Y-%m-%d %H:%M') UTC"
+            git push
+          fi
+
+      - name: 摘要
+        if: always()
+        run: |
+          {
+            echo "## 同步结果"
+            grep -E '源站总数|本地总数|待同步|新增|已是最新|已合并|移除|失败' /tmp/sync.log 2>/dev/null | head -20
+            echo ""
+            if [ -f dist/data/index.json ]; then
+              python - <<'PY'
+          import json
+          d = json.load(open('dist/data/index.json'))
+          print(f"**当前总量**: {d.get('total',0):,} 部 / {d.get('chunks',0)} 分片")
+          PY
+            fi
+          } >> $GITHUB_STEP_SUMMARY

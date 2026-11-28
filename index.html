@@ -18,7 +18,7 @@
 <header>
   <div class="topbar">
     <div class="logo">月色<span>视频</span></div>
-    <div class="badge" id="stat">—</div>
+    <div class="topright"><div class="badge" id="stat">—</div><button id="syncBtn" title="点击同步（右键=全量对账）">↻ 同步</button></div>
   </div>
   <div class="search">
     <input id="kw" type="search" placeholder="搜索片名，或直接输入视频ID" autocomplete="off" enterkeyhint="search">
@@ -35,6 +35,7 @@
 </nav>
 
 <main>
+  <div id="syncTip"></div>
   <div id="catbar"></div>
   <div id="chips"></div>
   <div id="list"></div>
@@ -56,6 +57,7 @@
 </div>
 
 <script src="hls.min.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

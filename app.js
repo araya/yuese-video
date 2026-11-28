@@ -714,6 +714,8 @@ async function boot() {
     if (e.key === 'Escape' && document.getElementById('player').classList.contains('on')) closePlayer();
   });
 
+  if (typeof initSyncButton === 'function') initSyncButton();
+
   if (location.hash && /play=|page=|cat=|q=|history|random|recent/.test(location.hash)) await handleHash();
   else await gotoPage(1);
 }

@@ -150,3 +150,17 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
 .ct{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:72px}
 .ct i{font-style:normal;font-size:10.5px;color:#4b5563;letter-spacing:.3px}
 .ct b{font-size:16px;font-weight:700;color:#fbbf24;font-variant-numeric:tabular-nums}
+
+
+/* ---------- 同步按钮 ---------- */
+.topright{display:flex;align-items:center;gap:7px}
+#syncBtn{background:#171726;border:1px solid #26263a;color:#fbbf24;
+  border-radius:9px;padding:5px 11px;font-size:12px;font-weight:600;
+  cursor:pointer;white-space:nowrap;transition:.15s}
+#syncBtn:hover{border-color:#fbbf24;background:#1e1e32}
+#syncBtn:active{transform:scale(.95)}
+#syncBtn:disabled{opacity:.5;cursor:wait}
+
+#syncTip{display:none;background:#171726;border:1px solid #26263a;
+  border-left:3px solid #fbbf24;border-radius:8px;padding:9px 12px;
+  margin-bottom:10px;font-size:12.5px;color:#d1d5db;line-height:1.5}

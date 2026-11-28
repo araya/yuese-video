@@ -230,7 +230,7 @@ async function renderHistory() {
 }
 
 /* ================= 卡片渲染 ================= */
-function renderCards(rows, baseIndex, showTime) {
+function renderCards(rows, baseIndex, showTime, showDate) {
   const list = document.getElementById('list');
   const frag = document.createDocumentFragment();
   rows.forEach((v, k) => {
@@ -244,7 +244,8 @@ function renderCards(rows, baseIndex, showTime) {
       + '</div>'
       + '<div class="cbody"><div class="cttl">' + esc(v.t) + '</div>'
       + '<div class="cmeta">'
-      + (showTime && v.ts ? '<span class="tm">' + relTime(v.ts) + '</span>' : ('#' + (baseIndex + k + 1)))
+      + (showTime && v.ts ? '<span class="tm">' + relTime(v.ts) + '</span>'
+         : showDate && v.p ? '<span class="tm">' + v.p + '</span>' : ('#' + (baseIndex + k + 1)))
       + '</div></div>';
     card.onclick = () => play(v.i, v.t);
     const th = card.querySelector('.thumb');
@@ -255,6 +256,48 @@ function renderCards(rows, baseIndex, showTime) {
   list.appendChild(frag);
   renderPager();
   setTimeout(() => eagerLoad(24), 20);
+}
+
+
+/* ================= 最近更新 ================= */
+let recentCache = null;
+
+async function renderRecent(dayIdx) {
+  mode = 'recent';
+  pool = null; poolBase = 'obj';
+  document.getElementById('catbar').innerHTML = '';
+  document.getElementById('chips').innerHTML = '';
+  const list = document.getElementById('list');
+  const pager = document.getElementById('pager');
+
+  if (!recentCache) {
+    list.innerHTML = '<div class="load">加载中…</div>';
+    try { recentCache = await (await fetch('data/recent.json')).json(); }
+    catch (e) { list.innerHTML = '<div class="empty">最近更新数据缺失</div>'; return; }
+  }
+
+  /* 日期切换条 */
+  const days = recentCache;
+  document.getElementById('catbar').innerHTML = days.slice(0, 14).map((g, i) =>
+    '<button class="catbtn day' + (i === dayIdx ? ' ai' : '') + '" data-d="' + i + '">'
+    + g.date.slice(5) + '<i>' + g.count + '</i></button>').join('');
+  document.getElementById('catbar').querySelectorAll('.day').forEach(b => {
+    b.onclick = () => renderRecent(+b.dataset.d);
+  });
+
+  const g = days[dayIdx];
+  if (!g) { list.innerHTML = '<div class="empty">没有数据</div>'; return; }
+
+  const rows = g.items.map(x => ({ i: x.i, t: x.t, d: x.d, h: x.h, g: x.g, p: g.date }));
+  pool = rows; poolBase = 'obj'; page = 1;
+  renderCards(rows, 0, false, true);
+  pager.innerHTML =
+    '<div class="pmeta">' + g.date + ' · 共 ' + g.count + ' 部'
+    + (g.count > rows.length ? '（显示前 ' + rows.length + ' 部）' : '') + '</div>';
+
+  if (!suppressHash && history.replaceState) {
+    history.replaceState(null, '', '#recent=' + dayIdx);
+  }
 }
 
 /* ================= 分页 ================= */
@@ -598,6 +641,8 @@ async function handleHash() {
     if (pm && +pm[1] > 1) { suppressHash = true; await gotoPage(+pm[1]); suppressHash = false; }
     return;
   }
+  m = h.match(/recent(?:=(\d+))?/);
+  if (m) { await renderRecent(+(m[1] || 0)); return; }
   if (/history/.test(h)) { mode = 'history'; await renderHistory(); return; }
   if (/random/.test(h)) { await renderRandom(); return; }
   m = h.match(/page=(\d+)/); if (m) { await gotoPage(+m[1]); return; }
@@ -630,6 +675,7 @@ async function boot() {
     page = 1;
 
     if (mode === 'latest') await gotoPage(1);
+    else if (mode === 'recent') await renderRecent(0);
     else if (mode === 'random') await renderRandom();
     else if (mode === 'history') await renderHistory();
     else if (mode === 'tags') {
@@ -668,7 +714,7 @@ async function boot() {
     if (e.key === 'Escape' && document.getElementById('player').classList.contains('on')) closePlayer();
   });
 
-  if (location.hash && /play=|page=|cat=|q=|history|random/.test(location.hash)) await handleHash();
+  if (location.hash && /play=|page=|cat=|q=|history|random|recent/.test(location.hash)) await handleHash();
   else await gotoPage(1);
 }
 

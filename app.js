@@ -612,6 +612,7 @@ async function gotoRelative(delta) {
   const v = playSeq[np];
   if (!v) return;
   playPos = np;
+  hideNextCard();
   await play(v.i, v.t);
   toast(delta > 0 ? '下一部' : '上一部');
 }
@@ -660,6 +661,95 @@ function bindSwipe() {
   }, { passive: false });
 }
 
+
+/* ================= 连播 ================= */
+const AUTONEXT_KEY = 'ys_autonext';
+let autoNextOn = localStorage.getItem(AUTONEXT_KEY) !== '0';   // 默认开
+let nextTimer = null;
+
+function setAutoNext(on) {
+  autoNextOn = on;
+  localStorage.setItem(AUTONEXT_KEY, on ? '1' : '0');
+  const b = document.getElementById('btnAuto');
+  if (b) {
+    b.textContent = on ? '连播' : '单集';
+    b.classList.toggle('on', on);
+  }
+}
+
+/* 倒计时卡片 */
+function showNextCard(seconds) {
+  hideNextCard();
+  const v = playSeq[playPos + 1];
+  if (!v) return;
+  let left = seconds;
+
+  const el = document.createElement('div');
+  el.id = 'nextCard';
+  el.innerHTML =
+    '<div class="nc-body">'
+    + '<div class="nc-label">即将播放下一部</div>'
+    + '<div class="nc-title">' + esc(v.t || '') + '</div>'
+    + '<div class="nc-row">'
+    + '<span class="nc-count" id="ncCount">' + left + '</span>'
+    + '<button class="nc-btn go" id="ncGo">立即播放</button>'
+    + '<button class="nc-btn" id="ncCancel">取消</button>'
+    + '</div></div>';
+  document.getElementById('player').appendChild(el);
+
+  const tick = setInterval(() => {
+    left--;
+    const c = document.getElementById('ncCount');
+    if (c) c.textContent = left;
+    if (left <= 0) {
+      clearInterval(tick);
+      hideNextCard();
+      gotoRelative(1);
+    }
+  }, 1000);
+
+  el.querySelector('#ncGo').onclick = () => {
+    clearInterval(tick); hideNextCard(); gotoRelative(1);
+  };
+  el.querySelector('#ncCancel').onclick = () => {
+    clearInterval(tick); hideNextCard(); toast('已取消连播');
+  };
+  nextTimer = tick;
+}
+
+function hideNextCard() {
+  if (nextTimer) { clearInterval(nextTimer); nextTimer = null; }
+  const el = document.getElementById('nextCard');
+  if (el) el.remove();
+}
+
+function initAutoNext() {
+  setAutoNext(autoNextOn);
+  const b = document.getElementById('btnAuto');
+  if (b) b.onclick = () => {
+    setAutoNext(!autoNextOn);
+    toast(autoNextOn ? '连播已开启' : '连播已关闭');
+    if (!autoNextOn) hideNextCard();
+  };
+
+  /* 监听播放结束 */
+  const v = document.getElementById('v');
+  if (v && v.dataset.aeBound !== '1') {
+    v.dataset.aeBound = '1';
+    v.addEventListener('ended', () => {
+      if (!autoNextOn) return;
+      if (playSeq.length && playPos >= playSeq.length - 1) {
+        toast('已经是最后一个了');
+        return;
+      }
+      showNextCard(5);
+    });
+    /* 手动拖动/暂停时取消倒计时 */
+    v.addEventListener('play', () => {});
+    v.addEventListener('seeking', () => hideNextCard());
+  }
+}
+
 /* ================= 播放器 ================= */
 let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
@@ -672,6 +762,8 @@ async function play(id, title) {
   document.body.style.overflow = 'hidden';
   document.getElementById('lvSel').innerHTML = '<option value="-1">自动</option>';
   bindSwipe();
+  hideNextCard();
+  initAutoNext();
   await loadLine(0);
   if (history.replaceState) history.replaceState(null, '', '#play=' + id);
 }
@@ -761,6 +853,7 @@ function renderLevels() {
 }
 
 function closePlayer() {
+  hideNextCard();
   const v = document.getElementById('v');
   v.pause(); v.removeAttribute('src'); v.load();
   if (hls) { hls.destroy(); hls = null; }

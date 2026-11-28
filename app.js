@@ -613,6 +613,14 @@ async function gotoRelative(delta) {
   if (!v) return;
   playPos = np;
   hideNextCard();
+  try {
+    const vd = document.getElementById('v');
+    vd.pause();
+    vd.removeAttribute('src');
+    vd.load();
+    vd.currentTime = 0;
+  } catch (e) {}
+  window.__seekToStart = true;
   await play(v.i, v.t);
   toast(delta > 0 ? '下一部' : '上一部');
 }
@@ -750,11 +758,131 @@ function initAutoNext() {
   }
 }
 
+
+/* ================= 长按快进/快退 (±15s) ================= */
+function initHoldSeek() {
+  const player = document.getElementById('player');
+  const v = document.getElementById('v');
+  if (!player || !v || player.dataset.holdBound === '1') return;
+  player.dataset.holdBound = '1';
+
+  const SEC = 15;          // 每次跳 15 秒
+  const HOLD_MS = 320;     // 长按判定时间
+  let timer = null, holding = false, sx = 0, sy = 0, zone = null;
+
+  /* 判定点击区域: 左 40% 快退, 右 40% 快进, 中间不动 */
+  const zoneOf = (clientX) => {
+    const r = v.getBoundingClientRect();
+    const rel = (clientX - r.left) / r.width;
+    if (rel < 0.4) return -1;
+    if (rel > 0.6) return 1;
+    return 0;
+  };
+
+  const begin = (e) => {
+    const t = e.touches ? e.touches[0] : e;
+    sx = t.clientX; sy = t.clientY;
+    const z = zoneOf(t.clientX);
+    if (!z) return;
+    zone = z;
+    timer = setTimeout(() => {
+      holding = true;
+      doSeek(zone, SEC);
+      /* 长按持续: 每 500ms 再跳一次 */
+      timer = setInterval(() => doSeek(zone, SEC), 500);
+    }, HOLD_MS);
+  };
+
+  const doSeek = (dir, sec) => {
+    try {
+      let nt = v.currentTime + dir * sec;
+      if (nt < 0) nt = 0;
+      if (v.duration && nt > v.duration - 0.5) nt = v.duration - 0.5;
+      v.currentTime = nt;
+      showSeekTip(dir * sec, nt);
+    } catch (e) {}
+  };
+
+  const end = (e) => {
+    if (timer) { clearTimeout(timer); clearInterval(timer); timer = null; }
+    const wasHolding = holding;
+    holding = false;
+    zone = null;
+    if (wasHolding) {
+      /* 长按结束后不触发播放/暂停 */
+      e.preventDefault && e.preventDefault();
+    }
+    hideSeekTip();
+  };
+
+  /* 双击跳转 (桌面 + 手机都支持) */
+  let lastTap = 0, lastZone = 0;
+  const tapHandler = (e) => {
+    const t = e.changedTouches ? e.changedTouches[0] : e;
+    const z = zoneOf(t.clientX);
+    if (!z) return;
+    const now = Date.now();
+    if (now - lastTap < 320 && z === lastZone) {
+      doSeek(z, SEC);
+      lastTap = 0;
+    } else {
+      lastTap = now; lastZone = z;
+    }
+  };
+
+  player.addEventListener('touchstart', begin, { passive: true });
+  player.addEventListener('touchend', end, { passive: false });
+  player.addEventListener('touchcancel', end, { passive: true });
+  player.addEventListener('touchend', tapHandler, { passive: true });
+
+  /* 桌面: 鼠标长按 */
+  player.addEventListener('mousedown', (e) => {
+    if (e.target.closest('button,select,input')) return;
+    begin(e);
+  });
+  player.addEventListener('mouseup', end);
+  player.addEventListener('mouseleave', end);
+
+  /* 键盘: ← → = ±15s */
+  document.addEventListener('keydown', (e) => {
+    const on = document.getElementById('player').classList.contains('on');
+    if (!on) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); doSeek(1, SEC); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); doSeek(-1, SEC); }
+  });
+}
+
+/* 屏幕中央提示 */
+let seekTipTimer = null;
+function showSeekTip(delta, nt) {
+  let el = document.getElementById('seekTip');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'seekTip';
+    document.getElementById('player').appendChild(el);
+  }
+  const sign = delta > 0 ? '+' : '';
+  el.innerHTML = '<div class="st-icon">' + (delta > 0 ? '»' : '«') + '</div>'
+    + '<div class="st-txt">' + sign + delta + 's</div>'
+    + '<div class="st-time">' + fmt(Math.round(nt)) + '</div>';
+  el.classList.add('on');
+  if (seekTipTimer) clearTimeout(seekTipTimer);
+  seekTipTimer = setTimeout(() => { el.classList.remove('on'); }, 700);
+}
+function hideSeekTip() {
+  if (seekTipTimer) { clearTimeout(seekTipTimer); seekTipTimer = null; }
+  const el = document.getElementById('seekTip');
+  if (el) el.classList.remove('on');
+}
+
 /* ================= 播放器 ================= */
 let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
 async function play(id, title) {
+  const isNewVideo = String(curVid) !== String(id);
   curVid = id; curLineIdx = 0; curLevel = -1;
+  /* 新片必须从头播, 避免继承上一部的进度 */
+  if (isNewVideo) { window.__seekToStart = true; }
   curTitle = title || ('#' + id);
   document.getElementById('ptitle').textContent = curTitle;
   document.getElementById('pinfo').textContent = '取播放地址中…';
@@ -762,6 +890,7 @@ async function play(id, title) {
   document.body.style.overflow = 'hidden';
   document.getElementById('lvSel').innerHTML = '<option value="-1">自动</option>';
   bindSwipe();
+  initHoldSeek();
   hideNextCard();
   initAutoNext();
   await loadLine(0);
@@ -789,7 +918,10 @@ async function loadLine(idx) {
 
   const v = document.getElementById('v');
   let resumeAt = 0;
-  try { resumeAt = v.currentTime || 0; } catch (e) {}
+  if (!window.__seekToStart) {
+    try { resumeAt = v.currentTime || 0; } catch (e) {}
+  }
+  window.__seekToStart = false;
   if (hls) { hls.destroy(); hls = null; }
   v.removeAttribute('src'); v.load();
   levels = []; curLevel = -1;

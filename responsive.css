@@ -1,0 +1,242 @@
+/* ============================================================
+   自适应布局 v1.1.0
+   断点: 小手机(<360) / 手机(360-479) / 大手机(480-639)
+         平板竖(640-767) / 平板横(768-1023) / 小桌面(1024-1439)
+         桌面(1440-1919) / 大屏(>=1920)
+   特性: 安全区适配 / 横屏适配 / 动态视口 / 网格自适应
+   ============================================================ */
+
+/* ---------- 基础: 动态视口 ---------- */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --vh: 1vh;
+  --max-w: 900px;
+  --gap: 7px;
+  --r: 11px;
+  --thumb-w: 116px;
+  --thumb-h: 66px;
+  --fs-title: 13.5px;
+}
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  min-height: 100vh;
+  min-height: calc(var(--vh, 1vh) * 100);
+  padding-bottom: calc(24px + var(--sab));
+  padding-left: var(--sal);
+  padding-right: var(--sar);
+}
+
+/* 顶部安全区 */
+header {
+  padding-top: calc(9px + var(--sat));
+  padding-left: calc(12px + var(--sal));
+  padding-right: calc(12px + var(--sar));
+}
+
+main {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 10px 12px;
+  padding-left: calc(12px + var(--sal));
+  padding-right: calc(12px + var(--sar));
+}
+
+nav {
+  padding-left: calc(12px + var(--sal));
+  padding-right: calc(12px + var(--sar));
+}
+
+/* 播放器: 全屏 + 安全区 */
+#player {
+  height: 100vh;
+  height: calc(var(--vh, 1vh) * 100);
+  padding: var(--sat) 0 var(--sab);
+}
+video { min-height: 0; min-width: 0; }
+
+/* 图片自适应 */
+img, video, canvas { max-width: 100%; }
+
+/* 长标题不撑破 */
+.cttl, .ptitle, .nc-title, .set-label {
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* ================= 断点 1: 超小屏 < 360px ================= */
+@media (max-width: 359px) {
+  :root {
+    --thumb-w: 92px;
+    --thumb-h: 53px;
+    --fs-title: 12.5px;
+    --max-w: 100%;
+  }
+  .logo { font-size: 15px; }
+  .logo span { display: none; }
+  .badge { font-size: 9.5px; padding: 3px 6px; gap: 5px; }
+  .badge .sb b { font-size: 10.5px; }
+  #btnSet, #syncBtn { padding: 4px 7px; font-size: 12px; }
+  .search input { padding: 9px 10px; font-size: 14px; }
+  .search button { padding: 0 12px; font-size: 13px; }
+  .tab { padding: 6px 12px; font-size: 12.5px; }
+  .catbtn { padding: 6px 9px; font-size: 11.5px; }
+  .item, .card { padding: 7px; gap: 8px; }
+  .no { min-width: 36px; font-size: 10.5px; }
+  .dur { min-width: 34px; font-size: 10.5px; }
+  .pbtns button { padding: 6px 8px; font-size: 11px; }
+  .ptitle { font-size: 11.5px; }
+  .pgs .pg { min-width: 30px; height: 32px; font-size: 12px; }
+}
+
+/* ================= 断点 2: 手机 360-479 ================= */
+@media (min-width: 360px) and (max-width: 479px) {
+  :root {
+    --thumb-w: 116px;
+    --thumb-h: 66px;
+    --max-w: 100%;
+  }
+}
+
+/* ================= 断点 3: 大手机 480-639 ================= */
+@media (min-width: 480px) and (max-width: 639px) {
+  :root {
+    --thumb-w: 140px;
+    --thumb-h: 80px;
+    --fs-title: 14px;
+    --max-w: 100%;
+    --gap: 8px;
+  }
+  main { padding: 12px 16px; }
+  .logo { font-size: 18px; }
+}
+
+/* ================= 断点 4: 平板竖 640-767 ================= */
+@media (min-width: 640px) and (max-width: 767px) {
+  :root {
+    --thumb-w: 160px;
+    --thumb-h: 90px;
+    --fs-title: 14.5px;
+    --max-w: 640px;
+    --gap: 9px;
+  }
+  main { padding: 14px 20px; }
+  .logo { font-size: 19px; }
+  header { padding: 12px 20px 13px; }
+  nav { padding: 9px 20px; }
+  .ttl { -webkit-line-clamp: 2; }
+}
+
+/* ================= 断点 5: 平板横 / 小笔记本 768-1023 ================= */
+@media (min-width: 768px) {
+  :root {
+    --thumb-w: 168px;
+    --thumb-h: 95px;
+    --fs-title: 14.5px;
+    --max-w: 860px;
+    --gap: 9px;
+    --r: 12px;
+  }
+  main { padding: 14px 18px; }
+  header { padding: 11px 18px 12px; }
+  nav { justify-content: center; }
+  .logo { font-size: 19px; }
+  .item, .card { padding: 9px; }
+  .item:hover, .card:hover { background: #1a1a2c; border-color: #2e2e48; }
+}
+
+/* ================= 断点 6: 小桌面 1024-1439 ================= */
+@media (min-width: 1024px) {
+  :root {
+    --thumb-w: 180px;
+    --thumb-h: 102px;
+    --fs-title: 15px;
+    --max-w: 1000px;
+    --gap: 10px;
+  }
+  main { padding: 16px 24px; }
+  header { padding: 13px 24px 14px; }
+  .item, .card { padding: 10px 12px; margin-bottom: 8px; }
+  .pbtns button { padding: 8px 14px; font-size: 13px; }
+  .ptitle { font-size: 14px; }
+}
+
+/* ================= 断点 7: 桌面 1440-1919 ================= */
+@media (min-width: 1440px) {
+  :root {
+    --thumb-w: 200px;
+    --thumb-h: 113px;
+    --fs-title: 15.5px;
+    --max-w: 1180px;
+  }
+  main { padding: 18px 28px; }
+  header { padding: 14px 28px 15px; }
+  .logo { font-size: 21px; }
+  .tab { padding: 8px 20px; font-size: 14.5px; }
+  .catbtn { padding: 7px 13px; font-size: 13px; }
+}
+
+/* ================= 断点 8: 大屏 >= 1920 ================= */
+@media (min-width: 1920px) {
+  :root {
+    --thumb-w: 220px;
+    --thumb-h: 124px;
+    --fs-title: 16px;
+    --max-w: 1400px;
+  }
+  main { padding: 20px 32px; }
+  header { padding: 16px 32px 17px; }
+  .logo { font-size: 23px; }
+}
+
+/* ================= 横屏(手机横置) ================= */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root {
+    --thumb-w: 104px;
+    --thumb-h: 59px;
+  }
+  header { padding-top: calc(6px + var(--sat)); padding-bottom: 6px; }
+  .logo { font-size: 15px; margin-bottom: 5px; }
+  nav { padding-top: 5px; padding-bottom: 5px; }
+  main { padding-top: 8px; }
+  /* 横屏时播放器顶栏压缩 */
+  .pbar { padding: 5px 8px; }
+  .pinfo { display: none; }
+}
+
+/* ================= 超宽屏(21:9 / 带鱼屏) ================= */
+@media (min-aspect-ratio: 21/9) {
+  :root { --max-w: 1600px; }
+}
+
+/* ================= 桌面双列(>=1200 可选) ================= */
+@media (min-width: 1200px) {
+  #list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #list .item, #list .card { margin-bottom: 0; }
+}
+@media (min-width: 1200px) and (max-width: 1439px) {
+  #list { grid-template-columns: 1fr; }
+}
+
+/* ================= 标签页横滑优化 ================= */
+nav { -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+#catbar .dayscroll { -webkit-overflow-scrolling: touch; }
+
+/* ================= 触屏优化 ================= */
+@media (hover: none) {
+  .sh { opacity: .9; }
+  .item:hover, .card:hover { background: inherit; border-color: inherit; }
+}
+
+/* ================= 减少动画(系统偏好) ================= */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    transition-duration: .01ms !important;
+  }
+}

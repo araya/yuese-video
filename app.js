@@ -9,6 +9,27 @@ const PAGE_SIZE = 50;
 const GATE_KEY = '666';
 const AVAILABLE_LINES = [0];   // 线路1 唯一可用(线路2 分片伪装成 jpg 且无 Range 支持)
 
+
+/* ================= 版本与视口 ================= */
+const APP_VERSION = '1.1.0';
+const BUILD_DATE = '2026-11-29';
+
+function initViewport() {
+  /* 移动端动态视口高度(解决地址栏遮挡) */
+  const setVh = () => {
+    document.documentElement.style.setProperty('--vh', (window.innerHeight * 0.01) + 'px');
+  };
+  setVh();
+  window.addEventListener('resize', setVh);
+  window.addEventListener('orientationchange', () => setTimeout(setVh, 120));
+
+  /* 版本号写入 */
+  const v = document.getElementById('ver');
+  if (v) v.textContent = 'v' + APP_VERSION;
+  const fv = document.getElementById('ftVer');
+  if (fv) fv.textContent = 'v' + APP_VERSION + ' · ' + BUILD_DATE;
+}
+
 /* ================= 启动门禁 ================= */
 const GATE_DAILY_LIMIT = 200;      // 今日访问超过此值则锁站
 const GATE_MASTER = '870419';      // 二级密码
@@ -1249,6 +1270,7 @@ async function handleHash() {
 async function boot() {
   IDX = await (await fetch('data/index.json')).json();
   try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
+  initViewport();
   const st = document.getElementById('stat');
   if (st) st.textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
   initCounter();
@@ -1396,6 +1418,11 @@ async function initCounter() {
     top.innerHTML =
       '<span class="sb" title="今日访问">今日 <b>' + fmtNum(dv) + '</b></span>'
       + '<span class="sb" title="累计访问">总 <b>' + fmtNum(pv) + '</b></span>';
+  }
+  const fst = document.getElementById('ftStat');
+  if (fst) {
+    fst.textContent = (IDX ? IDX.total.toLocaleString() : '—') + ' 部 · 今日 '
+      + fmtNum(dv) + ' 次访问';
   }
 
   /* 底部: 详细统计 */

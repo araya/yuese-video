@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#fbbf24">
 
 <!-- 禁止搜索引擎收录 -->
@@ -14,17 +14,19 @@
 
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="referrer" content="no-referrer">
-<title>月色视频</title>
+<title>月色视频 v1.1.0</title>
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="responsive.css">
+<link rel="stylesheet" href="version.css">
 </head>
 <body>
 
 <header>
   <div class="topbar">
-    <div class="logo">月色<span>视频</span></div>
+    <div class="logo">月色<span>视频</span><em id="ver">v1.1.0</em></div>
     <div class="topright">
       <div class="badge" id="stat">—</div>
       <button id="btnSet" title="播放设置">⚙</button>
@@ -54,6 +56,12 @@
   <div id="ctr"></div>
 </main>
 
+<footer id="ft">
+  <span id="ftVer">v1.1.0</span>
+  <span class="sep">·</span>
+  <span id="ftStat">—</span>
+</footer>
+
 <div id="player">
   <div class="pbar">
     <div class="ptitle" id="ptitle"></div>
@@ -72,8 +80,8 @@
 </div>
 
 <script src="hls.min.js"></script>
-<script src="sync.js"></script>
 <script src="settings.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

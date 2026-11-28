@@ -64,7 +64,7 @@ main{padding:10px 12px}
 .card:hover{background:#1a1a2c;border-color:#2e2e48}
 .card:active{transform:scale(.997);background:#1e1e32}
 
-.thumb{position:relative;flex:0 0 116px;width:116px;height:66px;border-radius:7px;
+.thumb{position:relative;flex:0 0 var(--thumb-w);width:var(--thumb-w);height:var(--thumb-h);border-radius:7px;
   background:#1e1e30 center/cover no-repeat;overflow:hidden;
   background-image:linear-gradient(135deg,#1e1e30,#26263a)}
 .thumb.loaded{background-image:none}
@@ -78,7 +78,7 @@ main{padding:10px 12px}
 
 .cbody{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;
   padding:1px 0}
-.cttl{font-size:13.5px;line-height:1.42;display:-webkit-box;-webkit-line-clamp:2;
+.cttl{font-size:var(--fs-title);line-height:1.42;display:-webkit-box;-webkit-line-clamp:2;
   -webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
 .cmeta{font-size:10.5px;color:#4b5563;margin-top:4px}
 
@@ -117,15 +117,7 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
   word-break:break-all;max-height:48px;overflow:auto;line-height:1.45;flex:0 0 auto}
 
 /* ---------- 桌面 ---------- */
-@media(min-width:760px){
-  main{max-width:900px;margin:0 auto;padding:14px 18px}
-  header{padding:11px 18px}
-  nav{top:100px;justify-content:center}
-  .logo{font-size:19px}
-  .thumb{flex:0 0 150px;width:150px;height:85px}
-  .cttl{font-size:14.5px;-webkit-line-clamp:2}
-  .card{padding:9px}
-}
+
 
 /* 清晰度选择 */
 #lvSel{background:#26263a;color:#e5e7eb;border:0;border-radius:7px;

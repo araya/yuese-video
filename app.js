@@ -10,17 +10,28 @@ const GATE_KEY = '666';
 const AVAILABLE_LINES = [0];   // 线路1 唯一可用(线路2 分片伪装成 jpg 且无 Range 支持)
 
 /* ================= 启动门禁 ================= */
-function gateCheck() {
-  const ok = localStorage.getItem('ys_gate') === GATE_KEY;
-  if (ok) return true;
+const GATE_DAILY_LIMIT = 200;      // 今日访问超过此值则锁站
+const GATE_MASTER = '870419';      // 二级密码
+const CNT_BASE_G = 'https://abacus.jasoncameron.dev';
+const CNT_NS_G = 'yuese-video-2026';
+
+function todayKeyG() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/* 显示门禁界面 */
+function showGate(mode) {
+  const locked = mode === 'locked';
   document.documentElement.innerHTML =
-    '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<title>需要访问密钥</title><style>'
+    '<head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<meta name="robots" content="noindex,nofollow">'
+    + '<title>' + (locked ? '已限制访问' : '需要访问密钥') + '</title><style>'
     + 'body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;'
-    + 'background:#0b0b14;font-family:system-ui,sans-serif;color:#e5e7eb}'
-    + '.box{width:86%;max-width:340px;text-align:center}'
+    + 'background:#0b0b14;font-family:system-ui,-apple-system,sans-serif;color:#e5e7eb;padding:20px}'
+    + '.box{width:100%;max-width:340px;text-align:center}'
     + '.t{font-size:20px;font-weight:800;color:#fbbf24;margin-bottom:6px;letter-spacing:1px}'
-    + '.s{font-size:12px;color:#4b5563;margin-bottom:26px}'
+    + '.s{font-size:12px;color:#4b5563;margin-bottom:26px;line-height:1.6}'
     + 'input{width:100%;background:#171726;border:1px solid #26263a;color:#e5e7eb;'
     + 'border-radius:10px;padding:14px;font-size:18px;text-align:center;letter-spacing:6px;'
     + 'outline:none;box-sizing:border-box}'
@@ -30,12 +41,27 @@ function gateCheck() {
     + 'cursor:pointer}'
     + '.err{color:#f43f5e;font-size:12px;height:18px;margin-top:10px}'
     + '</style></head><body><div class="box">'
-    + '<div class="t">月色视频</div><div class="s">请输入访问密钥</div>'
-    + '<input id="gk" type="password" inputmode="numeric" placeholder="•••" autofocus>'
+    + '<div class="t">' + (locked ? '今日访问已达上限' : '月色视频') + '</div>'
+    + '<div class="s">' + (locked
+        ? '本站今日访问量已超过限制<br>需要管理密码才能继续访问'
+        : '请输入访问密钥') + '</div>'
+    + '<input id="gk" type="password" inputmode="numeric" placeholder="••••••" autofocus>'
     + '<div class="err" id="ge"></div>'
-    + '<button id="gb">进入</button></div></body>';
+    + '<button id="gb">' + (locked ? '验证管理密码' : '进入') + '</button>'
+    + '</div></body>';
+
   const tryGo = () => {
     const v = (document.getElementById('gk').value || '').trim();
+    if (locked) {
+      if (v === GATE_MASTER) {
+        localStorage.setItem('ys_master', todayKeyG());
+        location.reload();
+      } else {
+        document.getElementById('ge').textContent = '密码错误';
+        document.getElementById('gk').value = '';
+      }
+      return;
+    }
     if (v === GATE_KEY) {
       localStorage.setItem('ys_gate', GATE_KEY);
       location.reload();
@@ -45,11 +71,42 @@ function gateCheck() {
     }
   };
   document.getElementById('gb').onclick = tryGo;
-  document.getElementById('gk').addEventListener('keydown', e => { if (e.key === 'Enter') tryGo(); });
+  document.getElementById('gk').addEventListener('keydown', e => {
+    if (e.key === 'Enter') tryGo();
+  });
+}
+
+/* 查询今日访问数 */
+async function fetchDailyCount() {
+  try {
+    const r = await fetch(CNT_BASE_G + '/get/' + CNT_NS_G + '/' + todayKeyG());
+    if (!r.ok) return 0;
+    const j = await r.json();
+    return typeof j.value === 'number' ? j.value : 0;
+  } catch (e) { return 0; }
+}
+
+/* 门禁主流程, 返回 Promise<boolean> */
+async function gateCheck() {
+  /* 1) 管理密码当日有效 → 直接放行 */
+  if (localStorage.getItem('ys_master') === todayKeyG()) return true;
+
+  /* 2) 检查今日访问量 */
+  const cnt = await fetchDailyCount();
+  if (cnt > GATE_DAILY_LIMIT) {
+    showGate('locked');
+    return false;
+  }
+
+  /* 3) 普通密钥 */
+  if (localStorage.getItem('ys_gate') === GATE_KEY) return true;
+
+  showGate('normal');
   return false;
 }
 
-const GATE_OK = gateCheck();
+let GATE_OK = false;
+
 
 /* ================= 状态 ================= */
 let IDX = null, TAX = null;
@@ -1354,4 +1411,8 @@ async function initCounter() {
   el.classList.add('on');
 }
 
-if (GATE_OK) { boot(); }
+/* 启动: 先过门禁再开机 */
+(async function () {
+  GATE_OK = await gateCheck();
+  if (GATE_OK) { boot(); }
+})();

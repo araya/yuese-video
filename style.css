@@ -141,3 +141,12 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
 /* 播放器按钮组换行保护 */
 .pbtns{flex-wrap:nowrap;overflow:hidden}
 .ptitle{min-width:40px}
+
+
+/* ---------- 访问统计 ---------- */
+#ctr{display:none;justify-content:center;gap:18px;padding:22px 0 8px;
+  border-top:1px solid #14142240;margin-top:16px;flex-wrap:wrap}
+#ctr.on{display:flex}
+.ct{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:72px}
+.ct i{font-style:normal;font-size:10.5px;color:#4b5563;letter-spacing:.3px}
+.ct b{font-size:16px;font-weight:700;color:#fbbf24;font-variant-numeric:tabular-nums}

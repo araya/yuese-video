@@ -613,6 +613,7 @@ async function boot() {
   IDX = await (await fetch('data/index.json')).json();
   try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
   document.getElementById('stat').textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
+  initCounter();
   renderCatChips();
 
   document.querySelector('nav').addEventListener('click', async e => {
@@ -669,6 +670,83 @@ async function boot() {
 
   if (location.hash && /play=|page=|cat=|q=|history|random/.test(location.hash)) await handleHash();
   else await gotoPage(1);
+}
+
+
+/* ================= 访问统计 (Abacus) ================= */
+const CNT_BASE = 'https://abacus.jasoncameron.dev';
+const CNT_NS = 'yuese-video-2026';
+
+function cntURL(kind, key) {
+  return CNT_BASE + '/' + kind + '/' + CNT_NS + '/' + key;
+}
+
+async function cntGet(key) {
+  try {
+    const r = await fetch(cntURL('get', key));
+    if (!r.ok) return null;
+    const j = await r.json();
+    return typeof j.value === 'number' ? j.value : null;
+  } catch (e) { return null; }
+}
+
+async function cntHit(key) {
+  try {
+    const r = await fetch(cntURL('hit', key));
+    if (!r.ok) return null;
+    const j = await r.json();
+    return typeof j.value === 'number' ? j.value : null;
+  } catch (e) { return null; }
+}
+
+/* 每个浏览器只计一次(按天), 避免刷新刷量 */
+function hitOnce(key) {
+  const store = 'ys_hit_' + key;
+  const today = new Date().toISOString().slice(0, 10);
+  if (localStorage.getItem(store) === today) return false;
+  localStorage.setItem(store, today);
+  return true;
+}
+
+function fmtNum(n) {
+  if (n == null) return '—';
+  if (n >= 1000000) return (n / 10000).toFixed(1) + ' 万';
+  if (n >= 10000) return (n / 10000).toFixed(1) + ' 万';
+  return String(n);
+}
+
+async function initCounter() {
+  /* 总访问量: 每个浏览器每天 +1 */
+  let pv = await cntGet('total');
+  if (hitOnce('total')) {
+    const v = await cntHit('total');
+    if (v != null) pv = v;
+  }
+  /* 独立访客: 用首次访问标记, 只计一次(永久) */
+  let uv = await cntGet('unique');
+  if (!localStorage.getItem('ys_uv')) {
+    localStorage.setItem('ys_uv', '1');
+    const v = await cntHit('unique');
+    if (v != null) uv = v;
+  }
+  /* 今日访问: 按日期 key */
+  const today = new Date().toISOString().slice(0, 10);
+  let dv = await cntGet(today);
+  if (hitOnce(today)) {
+    const v = await cntHit(today);
+    if (v != null) dv = v;
+  }
+
+  const el = document.getElementById('ctr');
+  if (!el) return;
+  el.innerHTML =
+    '<span class="ct" title="累计访问次数(每设备每天计1次)">'
+    + '<i>总访问</i><b>' + fmtNum(pv) + '</b></span>'
+    + '<span class="ct" title="独立访客数(每设备计1次)">'
+    + '<i>访客</i><b>' + fmtNum(uv) + '</b></span>'
+    + '<span class="ct" title="今日访问">'
+    + '<i>今日</i><b>' + fmtNum(dv) + '</b></span>';
+  el.classList.add('on');
 }
 
 if (GATE_OK) { boot(); }

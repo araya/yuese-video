@@ -199,7 +199,15 @@ def main():
     print(f'本地总数: {local:,}')
     diff = total - local
     if diff <= 0:
-        print('\n[✓] 已是最新, 无需更新')
+        print('\n[✓] 已是最新')
+        # 若 dist 产物缺失(如云端首次运行), 仍需重建
+        need_build = not os.path.exists('dist/data/index.json') or \
+                     not os.path.exists('dist/data/taxonomy.json')
+        if need_build:
+            print('[*] 检测到产物缺失, 开始重建...')
+            os.system('python rebuild_data.py')
+            os.system('python build_taxonomy.py')
+            os.system('python build_recent.py')
         if do_push:
             os.system('python gh_push.py')
         return

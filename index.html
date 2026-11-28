@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#fbbf24">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>月色视频 · 在线观看</title>
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <div class="logo">月色<span>视频</span></div>
+  <div class="search">
+    <input id="kw" type="search" placeholder="搜索片名 / 输入视频ID" autocomplete="off">
+    <button id="btnSearch">搜索</button>
+  </div>
+</header>
+
+<nav id="tabs">
+  <button class="tab on" data-v="latest">最新</button>
+  <button class="tab" data-v="tags">标签</button>
+  <button class="tab" data-v="cats">分类</button>
+  <button class="tab" data-v="random">随机</button>
+</nav>
+
+<main>
+  <div id="chips"></div>
+  <div id="list"></div>
+  <div id="more"></div>
+</main>
+
+<div id="player">
+  <div class="pbar">
+    <div class="ptitle" id="ptitle"></div>
+    <div class="pbtns">
+      <button id="btnLine" title="切换线路">线路1</button>
+      <button id="btnClose">关闭</button>
+    </div>
+  </div>
+  <video id="v" controls playsinline webkit-playsinline></video>
+  <div class="pinfo" id="pinfo"></div>
+</div>
+
+<script src="hls.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

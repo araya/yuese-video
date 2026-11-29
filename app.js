@@ -1317,6 +1317,81 @@ function prefetchPlaylist(url) {
   prefetchSegments(url);
 }
 
+
+/* ================= 播放地址快照 =================
+ * 快照存在 data/snap/*.json, 按 ID 分块。
+ * 命中则直接播放, 不请求 API —— 源站挂了也能用。
+ */
+const SNAP_DIR = 'data/snap/';
+const SNAP_CHUNK = 20000;
+const snapCache = {};       // chunkIdx -> map
+const snapPending = {};     // chunkIdx -> promise
+let snapIndex = null;       // { count, total, min_id, max_id }
+
+async function loadSnapIndex() {
+  if (snapIndex !== null) return snapIndex;
+  try {
+    const r = await fetch(SNAP_DIR + 'index.json', { cache: 'force-cache' });
+    if (!r.ok) { snapIndex = false; return false; }
+    snapIndex = await r.json();
+    return snapIndex;
+  } catch (e) { snapIndex = false; return false; }
+}
+
+async function snapGet(vid) {
+  const idx = await loadSnapIndex();
+  if (!idx || !idx.ids || !idx.ids.length) return null;
+  const v = Number(vid);
+  const ids = idx.ids;
+  if (v < ids[0] || v > ids[ids.length - 1]) return null;
+
+  /* 二分定位: 找第一个 >= v 的位置 */
+  let lo = 0, hi = ids.length - 1, pos = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (ids[mid] === v) { pos = mid; break; }
+    if (ids[mid] < v) lo = mid + 1; else hi = mid - 1;
+  }
+  if (pos < 0) return null;          /* 快照里没有这条 */
+
+  const ci = Math.floor(pos / idx.chunk);
+  let m = snapCache[ci];
+  if (!m) {
+    if (!snapPending[ci]) {
+      snapPending[ci] = (async () => {
+        try {
+          const r = await fetch(SNAP_DIR + ci + '.json', { cache: 'force-cache' });
+          if (!r.ok) return {};
+          return await r.json();
+        } catch (e) { return {}; }
+      })();
+    }
+    m = await snapPending[ci];
+    snapCache[ci] = m;
+  }
+  return (m && m[String(vid)]) || null;
+}
+
+/* 已有内存地址缓存时也算命中 */
+async function resolveUrl(vid, lineIdx) {
+  /* 1) 内存缓存 */
+  const mem = addrCache.get(vid);
+  if (mem) return { url: mem, from: 'memory' };
+
+  /* 2) 快照 */
+  const sn = await snapGet(vid);
+  if (sn) {
+    addrCache.set(vid, sn);
+    return { url: sn, from: 'snapshot' };
+  }
+
+  /* 3) 实时 API */
+  const resp = await api('videos/switch_line', { video_id: vid, line_idx: lineIdx });
+  const u = resp.content && resp.content.video_url;
+  if (u) addrCache.set(vid, u);
+  return { url: u, from: 'api', message: resp.message };
+}
+
 /* ================= 播放器 ================= */
 let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
@@ -1346,14 +1421,9 @@ async function loadLine(idx) {
   document.getElementById('btnLine').textContent = '线路' + (idx + 1);
   document.getElementById('pinfo').textContent = '线路 ' + (idx + 1) + ' 取地址中…';
 
-  let url = addrCache.get(curVid) || null;
-  let errMsg = '';
-  if (!url) {
-    const resp = await api('videos/switch_line', { video_id: curVid, line_idx: real });
-    url = resp.content && resp.content.video_url;
-    errMsg = resp.message || '';
-    if (url) addrCache.set(curVid, url);
-  }
+  const rs = await resolveUrl(curVid, real);
+  let url = rs.url;
+  let errMsg = rs.message || '';
   if (!url) {
     if (idx + 1 < AVAILABLE_LINES.length) return loadLine(idx + 1);
     document.getElementById('pinfo').textContent = '所有线路均不可用: ' + errMsg;

@@ -1024,8 +1024,21 @@ function initHoldSeek() {
   document.addEventListener('keydown', (e) => {
     const on = document.getElementById('player').classList.contains('on');
     if (!on) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); doSeek(1, SEC); }
-    else if (e.key === 'ArrowLeft') { e.preventDefault(); doSeek(-1, SEC); }
+    const tag = (e.target && e.target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const k = e.key.toLowerCase();
+    /* A/D 或 ← → : 快退/快进 */
+    if (k === 'd' || k === 'arrowright') { e.preventDefault(); doSeek(1, SEC); }
+    else if (k === 'a' || k === 'arrowleft') { e.preventDefault(); doSeek(-1, SEC); }
+    /* W/S : 上一部/下一部 */
+    else if (k === 's' || k === 'arrowdown') { e.preventDefault(); gotoRelative(1); }
+    else if (k === 'w' || k === 'arrowup') { e.preventDefault(); gotoRelative(-1); }
+    /* 空格: 暂停/播放 */
+    else if (k === ' ' || k === 'spacebar') {
+      e.preventDefault();
+      if (v.muted) { v.muted = false; toast('声音已开启'); return; }
+      if (v.paused) v.play().catch(function () {}); else v.pause();
+    }
   });
 }
 
@@ -1050,6 +1063,67 @@ function hideSeekTip() {
   if (seekTipTimer) { clearTimeout(seekTipTimer); seekTipTimer = null; }
   const el = document.getElementById('seekTip');
   if (el) el.classList.remove('on');
+}
+
+
+/* ================= 操作说明 ================= */
+const HELP_HTML = `
+<div class="hp-section">
+  <div class="hp-hd">🎮 触屏操作</div>
+  <div class="hp-row"><span class="hp-k">左侧长按</span><span class="hp-v">快退（倍速）</span></div>
+  <div class="hp-row"><span class="hp-k">右侧长按</span><span class="hp-v">快进（倍速）</span></div>
+  <div class="hp-row"><span class="hp-k">左侧双击</span><span class="hp-v">快退 ${curSeekSec()} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">右侧双击</span><span class="hp-v">快进 ${curSeekSec()} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">上滑</span><span class="hp-v">下一部</span></div>
+  <div class="hp-row"><span class="hp-k">下滑</span><span class="hp-v">上一部</span></div>
+  <div class="hp-row"><span class="hp-k">中间单击</span><span class="hp-v">暂停 / 播放</span></div>
+</div>
+
+<div class="hp-section">
+  <div class="hp-hd">⌨️ 键盘操作（电脑）</div>
+  <div class="hp-row"><span class="hp-k"><kbd>A</kbd> / <kbd>←</kbd></span><span class="hp-v">快退 ${curSeekSec()} 秒</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>D</kbd> / <kbd>→</kbd></span><span class="hp-v">快进 ${curSeekSec()} 秒</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>W</kbd> / <kbd>↑</kbd></span><span class="hp-v">上一部</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>S</kbd> / <kbd>↓</kbd></span><span class="hp-v">下一部</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>空格</kbd></span><span class="hp-v">暂停 / 播放</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>Esc</kbd></span><span class="hp-v">关闭播放器</span></div>
+  <div class="hp-row"><span class="hp-k">滚轮</span><span class="hp-v">上/下一部</span></div>
+</div>
+
+<div class="hp-section">
+  <div class="hp-hd">🎬 播放器按钮</div>
+  <div class="hp-row"><span class="hp-k">清晰度</span><span class="hp-v">切换 480p / 720p</span></div>
+  <div class="hp-row"><span class="hp-k">连播</span><span class="hp-v">播完自动下一部</span></div>
+  <div class="hp-row"><span class="hp-k">‹ ›</span><span class="hp-v">上一部 / 下一部</span></div>
+  <div class="hp-row"><span class="hp-k">分享</span><span class="hp-v">复制链接</span></div>
+</div>
+
+<div class="hp-section">
+  <div class="hp-hd">📋 其他</div>
+  <div class="hp-row"><span class="hp-k">卡片长按</span><span class="hp-v">复制该片链接</span></div>
+  <div class="hp-row"><span class="hp-k">右键卡片</span><span class="hp-v">复制链接（电脑）</span></div>
+  <div class="hp-row"><span class="hp-k">⚙ 设置</span><span class="hp-v">长按倍速 / 快进秒数</span></div>
+</div>
+
+<div class="hp-tip">提示：长按倍速与快进秒数可在 ⚙ 设置中调整</div>
+`;
+
+function openHelp() {
+  const old = document.getElementById('helpPanel');
+  if (old) { old.remove(); return; }
+
+  const box = document.createElement('div');
+  box.id = 'helpPanel';
+  box.innerHTML =
+    '<div class="help-mask"></div>'
+    + '<div class="help-body">'
+    + '<div class="help-hd"><span>操作说明</span><button id="helpClose">✕</button></div>'
+    + '<div class="help-list">' + HELP_HTML + '</div>'
+    + '</div>';
+  document.body.appendChild(box);
+
+  box.querySelector('#helpClose').onclick = () => box.remove();
+  box.querySelector('.help-mask').onclick = () => box.remove();
 }
 
 /* ================= 播放器 ================= */
@@ -1359,13 +1433,17 @@ async function boot() {
     const on = document.getElementById('player').classList.contains('on');
     if (!on) return;
     if (e.key === 'Escape') closePlayer();
-    else if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); gotoRelative(1); }
-    else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); gotoRelative(-1); }
+    else if (e.key === 'PageDown') { e.preventDefault(); gotoRelative(1); }
+    else if (e.key === 'PageUp') { e.preventDefault(); gotoRelative(-1); }
   });
 
   if (typeof initSyncButton === 'function') initSyncButton();
   const sb = document.getElementById('btnSet');
   if (sb) sb.onclick = function () { openSettings(); };
+  const hb = document.getElementById('btnHelp');
+  if (hb) hb.onclick = function () { openHelp(); };
+  const hbp = document.getElementById('btnHelpP');
+  if (hbp) hbp.onclick = function () { openHelp(); };
   if (typeof applySettings === 'function') applySettings();
 
   if (location.hash && /play=|page=|cat=|q=|history|random|recent/.test(location.hash)) await handleHash();

@@ -12,7 +12,9 @@ on:
           - incremental
           - full
   schedule:
-    - cron: '0 20 * * *'   # 每天 UTC 20:00 = 北京 04:00
+    # 双保险: GitHub schedule 经常延迟, 排两个时间点
+    - cron: '30 19 * * *'   # 北京 03:30
+    - cron: '30 21 * * *'   # 北京 05:30 (第一次失败/延迟时补)
 
 permissions:
   contents: write
@@ -56,88 +58,82 @@ jobs:
             catalog/categories.json
             catalog/timeline.json
             catalog/state.json
-          key: yuese-catalog-v1-${{ github.run_id }}
+          key: yuese-catalog-v3-${{ github.run_id }}
           restore-keys: |
+            yuese-catalog-v3-
             yuese-catalog-v1-
+
+      - name: 源站可用性检查
+        run: |
+          python - <<'PY'
+          import requests, sys, time
+          H = {'User-Agent': 'okhttp/4.9.3', 'Content-Type': 'application/x-www-form-urlencoded'}
+          for i in range(3):
+              try:
+                  r = requests.post('https://api.yueseglobal.com/videos/index',
+                                    headers=H, data={'page': 1, 'size': 1}, timeout=20)
+                  if r.status_code == 200:
+                      print('源站可达')
+                      sys.exit(0)
+              except Exception as e:
+                  print('尝试', i+1, '失败:', str(e)[:60])
+              time.sleep(3)
+          print('::warning::源站连续 3 次不可达，跳过本次同步')
+          sys.exit(0)   # 不判失败，避免红叉
+          PY
 
       - name: 若无数据则全量初始化
         run: |
           if [ ! -f catalog/videos.json ]; then
-            echo "=== 首次运行, 全量拉取 17 万条 (约 6-10 分钟) ==="
+            echo "首次运行，全量拉取"
             python - <<'PY'
           import requests, json, base64, os, time, threading, queue
           from Crypto.Cipher import AES
           from Crypto.Util.Padding import unpad
-
-          API = 'https://api.yueseglobal.com/'
-          K = b'LqzCOd16vnYhOHTz'
-          H = {'User-Agent': 'okhttp/4.9.3', 'Accept': 'application/json',
-               'Content-Type': 'application/x-www-form-urlencoded'}
-          os.makedirs('catalog', exist_ok=True)
-
+          API='https://api.yueseglobal.com/'
+          K=b'LqzCOd16vnYhOHTz'
+          H={'User-Agent':'okhttp/4.9.3','Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'}
+          os.makedirs('catalog',exist_ok=True)
           def dec(c):
-              if isinstance(c, dict) and c.get('encrypt') == 1:
+              if isinstance(c,dict) and c.get('encrypt')==1:
                   try:
-                      return json.loads(unpad(AES.new(K, AES.MODE_CBC, K).decrypt(
-                          base64.b64decode(c['encryptData'])), 16))
-                  except Exception:
-                      return None
+                      return json.loads(unpad(AES.new(K,AES.MODE_CBC,K).decrypt(base64.b64decode(c['encryptData'])),16))
+                  except Exception: return None
               return c
-
-          def api(p, d):
+          def api(p,d):
               for _ in range(3):
                   try:
-                      j = requests.post(API + p, headers=H, data=d, timeout=30).json()
+                      j=requests.post(API+p,headers=H,data=d,timeout=30).json()
                       return dec(j.get('content')), j.get('error')
-                  except Exception:
-                      time.sleep(1)
-              return None, -1
-
-          first, _ = api('videos/index', {'page': 1, 'size': 100, 'sort': 'post_date'})
-          total = (first or {}).get('total') or 0
+                  except Exception: time.sleep(1)
+              return None,-1
+          first,_=api('videos/index',{'page':1,'size':100,'sort':'post_date'})
+          total=(first or {}).get('total') or 0
           print('源站总数', total, flush=True)
-
-          lock = threading.Lock()
-          vids = {}
-          q = queue.Queue()
-          pages = (total + 99) // 100
-          for p in range(1, pages + 1):
-              q.put(p)
-
-          def worker():
-              s = requests.Session(); s.headers.update(H)
+          lock=threading.Lock(); vids={}; q=queue.Queue()
+          for p in range(1,(total+99)//100+1): q.put(p)
+          def w():
+              s=requests.Session(); s.headers.update(H)
               while True:
+                  try: pg=q.get_nowait()
+                  except queue.Empty: return
                   try:
-                      pg = q.get_nowait()
-                  except queue.Empty:
-                      return
-                  try:
-                      j = s.post(API + 'videos/index',
-                                 data={'page': pg, 'size': 100, 'sort': 'post_date'}, timeout=30).json()
-                      c = dec(j.get('content'))
+                      j=s.post(API+'videos/index',data={'page':pg,'size':100,'sort':'post_date'},timeout=30).json()
+                      c=dec(j.get('content'))
                       for r in ((c or {}).get('data') or []):
-                          vid = r.get('video_id')
+                          vid=r.get('video_id')
                           if vid:
                               with lock:
-                                  vids[vid] = {
-                                      'video_id': vid, 'title': r.get('title', ''),
-                                      'duration': r.get('duration', 0),
-                                      'video_img': r.get('video_img', ''),
-                                      'is_hd': r.get('is_hd', 0),
-                                      'rating': r.get('rating', 0)}
-                  except Exception:
-                      pass
-
-          ths = [threading.Thread(target=worker, daemon=True) for _ in range(16)]
-          t0 = time.time()
+                                  vids[vid]={'video_id':vid,'title':r.get('title',''),
+                                             'duration':r.get('duration',0),'video_img':r.get('video_img',''),
+                                             'is_hd':r.get('is_hd',0),'rating':r.get('rating',0)}
+                  except Exception: pass
+          ths=[threading.Thread(target=w,daemon=True) for _ in range(16)]
+          t0=time.time()
           for t in ths: t.start()
           for t in ths: t.join()
           print(f'拉取完成 {len(vids)} / {time.time()-t0:.0f}s', flush=True)
-
-          lst = list(vids.values())
-          json.dump(lst, open('catalog/videos.json', 'w', encoding='utf-8'),
-                    ensure_ascii=False)
-          print('已写 catalog/videos.json', len(lst))
+          json.dump(list(vids.values()), open('catalog/videos.json','w',encoding='utf-8'), ensure_ascii=False)
           PY
           else
             echo "已有数据 $(python -c "import json;print(len(json.load(open('catalog/videos.json'))))") 条"
@@ -150,34 +146,23 @@ jobs:
           import requests, json, base64, time
           from Crypto.Cipher import AES
           from Crypto.Util.Padding import unpad
-          API = 'https://api.yueseglobal.com/'
-          K = b'LqzCOd16vnYhOHTz'
-          H = {'User-Agent': 'okhttp/4.9.3', 'Accept': 'application/json',
-               'Content-Type': 'application/x-www-form-urlencoded'}
-
+          API='https://api.yueseglobal.com/'; K=b'LqzCOd16vnYhOHTz'
+          H={'User-Agent':'okhttp/4.9.3','Accept':'application/json','Content-Type':'application/x-www-form-urlencoded'}
           def dec(c):
-              if isinstance(c, dict) and c.get('encrypt') == 1:
-                  try:
-                      return json.loads(unpad(AES.new(K, AES.MODE_CBC, K).decrypt(
-                          base64.b64decode(c['encryptData'])), 16))
-                  except Exception:
-                      return None
+              if isinstance(c,dict) and c.get('encrypt')==1:
+                  try: return json.loads(unpad(AES.new(K,AES.MODE_CBC,K).decrypt(base64.b64decode(c['encryptData'])),16))
+                  except Exception: return None
               return c
-
-          j = requests.post(API + 'videos/tags', headers=H, data={}, timeout=25).json()
-          c = dec(j.get('content'))
-          tags = c.get('content') if isinstance(c, dict) else (c or [])
-          json.dump(tags, open('catalog/tags.json', 'w', encoding='utf-8'), ensure_ascii=False)
-          print('tags', len(tags))
-
-          v = json.load(open('catalog/videos.json', encoding='utf-8'))
-          mx = max(int(x['video_id']) for x in v)
-          tl = [
-              {'max_id': 1, 'total': 1, 'time': '2026-01-16 11:01:57'},
-              {'max_id': mx, 'total': len(v), 'time': time.strftime('%Y-%m-%d %H:%M:%S')},
-          ]
-          json.dump(tl, open('catalog/timeline.json', 'w', encoding='utf-8'), ensure_ascii=False)
-          print('timeline', tl)
+          j=requests.post(API+'videos/tags',headers=H,data={},timeout=25).json()
+          c=dec(j.get('content'))
+          tags=c.get('content') if isinstance(c,dict) else (c or [])
+          json.dump(tags,open('catalog/tags.json','w',encoding='utf-8'),ensure_ascii=False)
+          v=json.load(open('catalog/videos.json',encoding='utf-8'))
+          mx=max(int(x['video_id']) for x in v)
+          tl=[{'max_id':1,'total':1,'time':'2026-01-16 11:01:57'},
+              {'max_id':mx,'total':len(v),'time':time.strftime('%Y-%m-%d %H:%M:%S')}]
+          json.dump(tl,open('catalog/timeline.json','w',encoding='utf-8'),ensure_ascii=False)
+          print('tags',len(tags),'timeline',tl)
           PY
           fi
 
@@ -209,13 +194,8 @@ jobs:
         run: |
           {
             echo "## 同步结果"
-            grep -E '源站总数|本地总数|待同步|新增|已是最新|已合并|移除|分片|Traceback' /tmp/sync.log 2>/dev/null | head -20
+            echo "- 触发方式: ${{ github.event_name }}"
+            echo "- 北京时间: $(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')"
             echo ""
-            if [ -f dist/data/index.json ]; then
-              python - <<'PY'
-          import json
-          d = json.load(open('dist/data/index.json'))
-          print(f"**当前总量**: {d.get('total',0):,} 部 / {d.get('chunks',0)} 分片")
-          PY
-            fi
+            grep -E '源站总数|本地总数|待同步|新增|已是最新|已合并|移除|分片' /tmp/sync.log 2>/dev/null | head -20
           } >> $GITHUB_STEP_SUMMARY

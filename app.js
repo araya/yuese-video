@@ -7,7 +7,7 @@ const KEY_RESP = new TextEncoder().encode('LqzCOd16vnYhOHTz');
 const KEY_IMG = new TextEncoder().encode('yuese!niubia!666');
 const PAGE_SIZE = 50;
 const GATE_KEY = '666';
-const AVAILABLE_LINES = [0];   // 线路1 唯一可用(线路2 分片伪装成 jpg 且无 Range 支持)
+const AVAILABLE_LINES = [0];   // 仅 usa-playstation 可用(you-hu 分片伪装 jpg, 浏览器无法解码)
 
 
 /* ================= 版本与视口 ================= */
@@ -1290,20 +1290,12 @@ async function prefetchSegments(masterUrl) {
       }
     });
 
-    /* 并行预取 */
-    const cache = 'no-cache';
-    targets.slice(0, 5).forEach(u => {
-      try {
-        const l = document.createElement('link');
-        l.rel = 'prefetch';
-        l.href = u;
-        l.as = 'fetch';
-        l.crossOrigin = 'anonymous';
-        document.head.appendChild(l);
-      } catch (e) {
-        /* link prefetch 不支持时用 fetch 预热浏览器缓存 */
-        fetch(u, { cache: 'force-cache' }).catch(() => {});
-      }
+    /* 并行真预热: fetch 抓 key + 前 3 个分片进 HTTP 缓存 */
+    const warm = targets.slice(0, 4);
+    warm.forEach(u => {
+      fetch(u, { cache: 'force-cache', mode: 'cors', credentials: 'omit' })
+        .then(r => r.arrayBuffer())
+        .catch(() => {});
     });
   } catch (e) {
     /* 忽略 */
@@ -1384,36 +1376,29 @@ async function loadLine(idx) {
 
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls({
-      /* 首屏优先: 小缓冲起步, 快速起播 */
-      maxBufferLength: 24,
-      maxMaxBufferLength: 60,
-      maxBufferSize: 40 * 1000 * 1000,
-      /* 分片预加载: 提前抓后面的分片 */
-      startFragPrefetch: true,
-      /* 起播门槛降到 1 个分片 */
+      /* 首屏优先: 缓冲门槛低, 起播快 */
       maxBufferLength: 20,
-      /* 降低 ABR 抖动, 快速锁清晰度 */
-      abrEwmaDefaultEstimate: 1500000,
+      maxMaxBufferLength: 40,
+      maxBufferSize: 30 * 1000 * 1000,
+      startFragPrefetch: true,
+      /* ABR 快速锁定, 减少抖动 */
+      abrEwmaDefaultEstimate: 1200000,
       abrBandWidthFactor: 0.9,
       abrBandWidthUpFactor: 0.7,
-      /* 并发加载 */
-      maxLoadingRetry: 4,
-      manifestLoadingTimeOut: 15000,
-      manifestLoadingMaxRetry: 3,
-      levelLoadingTimeOut: 15000,
-      fragLoadingTimeOut: 30000,
-      /* 开启低延迟优化 */
-      lowLatencyMode: false,
+      /* 超时与重试 */
+      manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: 2,
+      levelLoadingTimeOut: 12000,
+      fragLoadingTimeOut: 25000,
+      fragLoadingMaxRetry: 4,
+      maxStarvationDelay: 3,
+      maxLoadingDelay: 4,
       enableWorker: true,
       backBufferLength: 30,
-      /* ★ 关键: 分片边下边解析, 不等下载完 */
-      progressive: true,
-      /* 用 Range 请求拿分片, 支持流式 */
+      lowLatencyMode: false,
       testBandwidth: false
     });
 
-    /* 分片流式解析: hls.js 需配合 fLoader */
-    hls.config.fLoader = hls.config.pLoader;
     hls.loadSource(url);
     hls.attachMedia(v);
     /* 分片级: 一到就尝试起播 */

@@ -1,0 +1,38 @@
+name: 源站状态探测
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 查询源站
+        run: |
+          pip install --quiet requests pycryptodome
+          python3 - <<'PY'
+          import requests, json, base64, time
+          from Crypto.Cipher import AES
+          from Crypto.Util.Padding import unpad
+          K=b'LqzCOd16vnYhOHTz'
+          H={'User-Agent':'okhttp/4.9.3','Content-Type':'application/x-www-form-urlencoded'}
+          def dec(c):
+              if isinstance(c,dict) and c.get('encrypt')==1:
+                  return json.loads(unpad(AES.new(K,AES.MODE_CBC,K).decrypt(base64.b64decode(c['encryptData'])),16))
+              return c
+          for attempt in range(3):
+              try:
+                  j=requests.post('https://api.yueseglobal.com/videos/index',headers=H,
+                                  data={'page':1,'size':10,'sort':'post_date'},timeout=25).json()
+                  c=dec(j.get('content'))
+                  total=c.get('total')
+                  rows=c.get('data') or []
+                  print(f'源站总数: {total:,}')
+                  print('最新 10 条:')
+                  for r in rows:
+                      print(f"  {r['video_id']}  {r.get('title','')[:42]}")
+                  break
+              except Exception as e:
+                  print('尝试', attempt+1, '失败:', str(e)[:80])
+                  time.sleep(2)
+          PY

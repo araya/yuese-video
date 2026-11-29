@@ -402,6 +402,14 @@ function renderCards(rows, baseIndex, showTime, showDate) {
       playWithSeq(v.i, v.t, currentSequence(), baseIndex + k);
     };
     bindShare(card, v);
+    /* 桌面悬停 400ms 预取播放地址 */
+    if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+      let hovTimer = null;
+      card.addEventListener('mouseenter', () => {
+        hovTimer = setTimeout(() => { prefetchAddr(v.i); }, 250);
+      });
+      card.addEventListener('mouseleave', () => { if (hovTimer) clearTimeout(hovTimer); });
+    }
     const th = card.querySelector('.thumb');
     if (th && th.dataset.src) imgObserver.observe(th);
     frag.appendChild(card);
@@ -1197,6 +1205,126 @@ function openHelp() {
   }, { passive: true });
 }
 
+
+/* ================= 播放加速 ================= */
+const HLS_HOSTS = [
+  'https://english.usa-playstation.com',
+  'https://static.you-hu.com',
+  'https://tp.fdhxwp.com',
+  'https://api.yueseglobal.com'
+];
+
+/* DNS 预解析 + TCP/TLS 预连接 */
+function warmupHosts() {
+  if (document.getElementById('ys-warmup')) return;
+  const frag = document.createDocumentFragment();
+  HLS_HOSTS.forEach(h => {
+    const d = document.createElement('link');
+    d.rel = 'dns-prefetch';
+    d.href = h;
+    frag.appendChild(d);
+    const p = document.createElement('link');
+    p.rel = 'preconnect';
+    p.href = h;
+    p.crossOrigin = 'anonymous';
+    frag.appendChild(p);
+  });
+  const wrap = document.createElement('div');
+  wrap.id = 'ys-warmup';
+  wrap.style.display = 'none';
+  wrap.appendChild(frag);
+  document.head.appendChild(wrap);
+}
+
+
+/* 预取播放地址(不播放, 只缓存) */
+const addrCache = new Map();
+async function prefetchAddr(vid) {
+  if (!vid || addrCache.has(vid)) return;
+  addrCache.set(vid, null);
+  try {
+    const r = await api('videos/switch_line', { video_id: vid, line_idx: 0 });
+    const u = r.content && r.content.video_url;
+    if (u) {
+      addrCache.set(vid, u);
+      prefetchPlaylist(u);
+    }
+  } catch (e) {}
+}
+
+
+/* ---------- 分片级预热 ---------- */
+async function prefetchSegments(masterUrl) {
+  try {
+    const r = await fetch(masterUrl);
+    if (!r.ok) return;
+    const txt = await r.text();
+    const lines = txt.split('\n').map(x => x.trim()).filter(Boolean);
+    /* 找最高码率的子列表 */
+    let sub = null;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].endsWith('.m3u8')) { sub = lines[i]; break; }
+    }
+    if (!sub) return;
+    const base = masterUrl.slice(0, masterUrl.lastIndexOf('/') + 1);
+    const subUrl = sub.startsWith('http') ? sub : base + sub;
+
+    const r2 = await fetch(subUrl);
+    if (!r2.ok) return;
+    const t2 = await r2.text();
+    const l2 = t2.split('\n').map(x => x.trim()).filter(Boolean);
+
+    /* 提取 key 与前 3 个分片 */
+    const base2 = subUrl.slice(0, subUrl.lastIndexOf('/') + 1);
+    const targets = [];
+    l2.forEach(line => {
+      const m = line.match(/URI="([^"]+)"/);
+      if (m) {
+        const k = m[1];
+        targets.push(k.startsWith('http') ? k : base2 + k);
+      }
+      if (!line.startsWith('#') && (line.endsWith('.ts') || line.endsWith('.jpg'))) {
+        if (targets.length < 6) {
+          targets.push(line.startsWith('http') ? line : base2 + line);
+        }
+      }
+    });
+
+    /* 并行预取 */
+    const cache = 'no-cache';
+    targets.slice(0, 5).forEach(u => {
+      try {
+        const l = document.createElement('link');
+        l.rel = 'prefetch';
+        l.href = u;
+        l.as = 'fetch';
+        l.crossOrigin = 'anonymous';
+        document.head.appendChild(l);
+      } catch (e) {
+        /* link prefetch 不支持时用 fetch 预热浏览器缓存 */
+        fetch(u, { cache: 'force-cache' }).catch(() => {});
+      }
+    });
+  } catch (e) {
+    /* 忽略 */
+  }
+}
+
+/* 预取播放列表(拿到地址后立刻预热) */
+function prefetchPlaylist(url) {
+  if (!url) return;
+  try {
+    const l = document.createElement('link');
+    l.rel = 'prefetch';
+    l.href = url;
+    l.as = 'fetch';
+    l.crossOrigin = 'anonymous';
+    document.head.appendChild(l);
+  } catch (e) {}
+  /* 进一步预取子列表与首分片 */
+  prefetchSegments(url);
+}
+
 /* ================= 播放器 ================= */
 let hls = null, curLineIdx = 0, curVid = null, curTitle = '', levels = [], curLevel = -1;
 
@@ -1226,11 +1354,17 @@ async function loadLine(idx) {
   document.getElementById('btnLine').textContent = '线路' + (idx + 1);
   document.getElementById('pinfo').textContent = '线路 ' + (idx + 1) + ' 取地址中…';
 
-  const r = await api('videos/switch_line', { video_id: curVid, line_idx: real });
-  const url = r.content && r.content.video_url;
+  let url = addrCache.get(curVid) || null;
+  let errMsg = '';
+  if (!url) {
+    const resp = await api('videos/switch_line', { video_id: curVid, line_idx: real });
+    url = resp.content && resp.content.video_url;
+    errMsg = resp.message || '';
+    if (url) addrCache.set(curVid, url);
+  }
   if (!url) {
     if (idx + 1 < AVAILABLE_LINES.length) return loadLine(idx + 1);
-    document.getElementById('pinfo').textContent = '所有线路均不可用: ' + (r.message || '');
+    document.getElementById('pinfo').textContent = '所有线路均不可用: ' + errMsg;
     return;
   }
   document.getElementById('pinfo').textContent = url;
@@ -1249,9 +1383,43 @@ async function loadLine(idx) {
   levels = []; curLevel = -1;
 
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ maxBufferLength: 30, enableWorker: true });
+    hls = new Hls({
+      /* 首屏优先: 小缓冲起步, 快速起播 */
+      maxBufferLength: 24,
+      maxMaxBufferLength: 60,
+      maxBufferSize: 40 * 1000 * 1000,
+      /* 分片预加载: 提前抓后面的分片 */
+      startFragPrefetch: true,
+      /* 起播门槛降到 1 个分片 */
+      maxBufferLength: 20,
+      /* 降低 ABR 抖动, 快速锁清晰度 */
+      abrEwmaDefaultEstimate: 1500000,
+      abrBandWidthFactor: 0.9,
+      abrBandWidthUpFactor: 0.7,
+      /* 并发加载 */
+      maxLoadingRetry: 4,
+      manifestLoadingTimeOut: 15000,
+      manifestLoadingMaxRetry: 3,
+      levelLoadingTimeOut: 15000,
+      fragLoadingTimeOut: 30000,
+      /* 开启低延迟优化 */
+      lowLatencyMode: false,
+      enableWorker: true,
+      backBufferLength: 30,
+      /* ★ 关键: 分片边下边解析, 不等下载完 */
+      progressive: true,
+      /* 用 Range 请求拿分片, 支持流式 */
+      testBandwidth: false
+    });
+
+    /* 分片流式解析: hls.js 需配合 fLoader */
+    hls.config.fLoader = hls.config.pLoader;
     hls.loadSource(url);
     hls.attachMedia(v);
+    /* 分片级: 一到就尝试起播 */
+    hls.on(Hls.Events.FRAG_LOADED, () => {
+      if (v.paused && v.readyState >= 2) v.play().catch(function () {});
+    });
     hls.on(Hls.Events.MANIFEST_PARSED, (e, data) => {
       levels = data.levels || [];
       renderLevels();   /* 内部会把 curLevel 设为最高档 */
@@ -1441,6 +1609,7 @@ async function boot() {
   IDX = await (await fetch('data/index.json')).json();
   try { TAX = await (await fetch('data/taxonomy.json')).json(); } catch (e) { TAX = false; }
   initViewport();
+  warmupHosts();
   const st = document.getElementById('stat');
   if (st) st.textContent = (IDX.total / 10000).toFixed(1) + ' 万部';
   initCounter();

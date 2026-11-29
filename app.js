@@ -711,7 +711,11 @@ function bindSwipe() {
 
   let sy = 0, sx = 0, st = 0, tracking = false;
 
+  const isUI2 = (el) => !!(el && el.closest &&
+    el.closest('button, select, input, .pbar, .pbtns, #nextCard, .set-body, .sh'));
+
   const start = (e) => {
+    if (isUI2(e.target)) { tracking = false; return; }
     const t = e.touches ? e.touches[0] : e;
     sy = t.clientY; sx = t.clientX; st = Date.now();
     tracking = true;
@@ -720,6 +724,7 @@ function bindSwipe() {
   const end = (e) => {
     if (!tracking) return;
     tracking = false;
+    if (isUI2(e.target)) return;
     const t = e.changedTouches ? e.changedTouches[0] : e;
     const dy = t.clientY - sy;
     const dx = t.clientX - sx;
@@ -952,6 +957,12 @@ function initHoldSeek() {
   let lastTap = 0, lastZone = 0;
   const tapHandler = (e) => {
     const t = e.changedTouches ? e.changedTouches[0] : e;
+    /* 静音中: 单击任意位置恢复声音 */
+    if (v.muted) {
+      v.muted = false;
+      toast('声音已开启');
+      return;
+    }
     const z = zoneOf(t.clientX);
     if (!z) return;
     const now = Date.now();
@@ -964,16 +975,28 @@ function initHoldSeek() {
   };
 
   /* 触屏: 不 passive, 长按生效后可阻止默认控件 */
+  /* 判断是否点在 UI 控件上 */
+  const isUI = (el) => !!(el && el.closest &&
+    el.closest('button, select, input, .pbar, .pbtns, #nextCard, .set-body, #seekTip, .sh'));
+
   player.addEventListener('touchstart', (e) => {
     const t = e.touches[0];
+    /* 点在顶栏按钮上: 完全不干预 */
+    if (isUI(e.target)) return;
     if (zoneOf(t.clientX)) {
       e.preventDefault();          // 阻止原生控件弹出
     }
     begin(e);
   }, { passive: false });
-  player.addEventListener('touchend', end, { passive: false });
+  player.addEventListener('touchend', (e) => {
+    if (isUI(e.target)) return;
+    end(e);
+  }, { passive: false });
   player.addEventListener('touchcancel', end, { passive: false });
-  player.addEventListener('touchend', tapHandler, { passive: true });
+  player.addEventListener('touchend', (e) => {
+    if (isUI(e.target)) return;
+    tapHandler(e);
+  }, { passive: true });
   player.addEventListener('touchmove', (e) => {
     /* 长按中手指轻微移动不打断 */
     if (holding) e.preventDefault();
@@ -981,7 +1004,7 @@ function initHoldSeek() {
 
   /* 桌面: 鼠标长按 */
   player.addEventListener('mousedown', (e) => {
-    if (e.target.closest('button,select,input')) return;
+    if (isUI(e.target)) return;
     begin(e);
   });
   player.addEventListener('mouseup', end);
@@ -989,6 +1012,8 @@ function initHoldSeek() {
 
   /* 吞掉长按后产生的 click(防原生控件暂停) */
   player.addEventListener('click', function (e) {
+    if (isUI(e.target)) return;              /* 按钮永远放行 */
+    if (v.muted) { v.muted = false; toast('声音已开启'); return; }
     if (Date.now() < suppressClickUntil) {
       e.stopPropagation();
       e.preventDefault();
@@ -1092,7 +1117,7 @@ async function loadLine(idx) {
         /* 自动播放被浏览器拦截: 静音重试, 用户一点就恢复声音 */
         v.muted = true;
         v.play().catch(() => {});
-        toast('已静音播放，点屏幕右侧恢复声音');
+        toast('已静音播放，点击屏幕开启声音');
       });
       /* 超时兜底: 12 秒内未开始播放则换下一条线路 */
       clearTimeout(window.__lineTimer);

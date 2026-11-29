@@ -1066,64 +1066,135 @@ function hideSeekTip() {
 }
 
 
-/* ================= 操作说明 ================= */
-const HELP_HTML = `
-<div class="hp-section">
-  <div class="hp-hd">🎮 触屏操作</div>
+/* ================= 操作说明(平台自适应) ================= */
+
+/* --- 各平台段落 --- */
+function helpTouchRows() {
+  const S = curSeekSec();
+  return `
   <div class="hp-row"><span class="hp-k">左侧长按</span><span class="hp-v">快退（倍速）</span></div>
   <div class="hp-row"><span class="hp-k">右侧长按</span><span class="hp-v">快进（倍速）</span></div>
-  <div class="hp-row"><span class="hp-k">左侧双击</span><span class="hp-v">快退 ${curSeekSec()} 秒</span></div>
-  <div class="hp-row"><span class="hp-k">右侧双击</span><span class="hp-v">快进 ${curSeekSec()} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">左侧双击</span><span class="hp-v">快退 ${S} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">右侧双击</span><span class="hp-v">快进 ${S} 秒</span></div>
   <div class="hp-row"><span class="hp-k">上滑</span><span class="hp-v">下一部</span></div>
   <div class="hp-row"><span class="hp-k">下滑</span><span class="hp-v">上一部</span></div>
-  <div class="hp-row"><span class="hp-k">中间单击</span><span class="hp-v">暂停 / 播放</span></div>
-</div>
+  <div class="hp-row"><span class="hp-k">中间单击</span><span class="hp-v">暂停 / 播放</span></div>`;
+}
 
-<div class="hp-section">
-  <div class="hp-hd">⌨️ 键盘操作（电脑）</div>
-  <div class="hp-row"><span class="hp-k"><kbd>A</kbd> / <kbd>←</kbd></span><span class="hp-v">快退 ${curSeekSec()} 秒</span></div>
-  <div class="hp-row"><span class="hp-k"><kbd>D</kbd> / <kbd>→</kbd></span><span class="hp-v">快进 ${curSeekSec()} 秒</span></div>
-  <div class="hp-row"><span class="hp-k"><kbd>W</kbd> / <kbd>↑</kbd></span><span class="hp-v">上一部</span></div>
-  <div class="hp-row"><span class="hp-k"><kbd>S</kbd> / <kbd>↓</kbd></span><span class="hp-v">下一部</span></div>
+function helpKeyRows() {
+  const S = curSeekSec();
+  return `
+  <div class="hp-row"><span class="hp-k"><kbd>A</kbd><kbd>←</kbd></span><span class="hp-v">快退 ${S} 秒</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>D</kbd><kbd>→</kbd></span><span class="hp-v">快进 ${S} 秒</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>W</kbd><kbd>↑</kbd></span><span class="hp-v">上一部</span></div>
+  <div class="hp-row"><span class="hp-k"><kbd>S</kbd><kbd>↓</kbd></span><span class="hp-v">下一部</span></div>
   <div class="hp-row"><span class="hp-k"><kbd>空格</kbd></span><span class="hp-v">暂停 / 播放</span></div>
-  <div class="hp-row"><span class="hp-k"><kbd>Esc</kbd></span><span class="hp-v">关闭播放器</span></div>
-  <div class="hp-row"><span class="hp-k">滚轮</span><span class="hp-v">上/下一部</span></div>
-</div>
+  <div class="hp-row"><span class="hp-k"><kbd>Esc</kbd></span><span class="hp-v">关闭播放器</span></div>`;
+}
 
-<div class="hp-section">
-  <div class="hp-hd">🎬 播放器按钮</div>
-  <div class="hp-row"><span class="hp-k">清晰度</span><span class="hp-v">切换 480p / 720p</span></div>
+
+function helpMouseRows() {
+  const S = curSeekSec();
+  return `
+  <div class="hp-row"><span class="hp-k">左半屏长按</span><span class="hp-v">快退（倍速）</span></div>
+  <div class="hp-row"><span class="hp-k">右半屏长按</span><span class="hp-v">快进（倍速）</span></div>
+  <div class="hp-row"><span class="hp-k">左半屏双击</span><span class="hp-v">快退 ${S} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">右半屏双击</span><span class="hp-v">快进 ${S} 秒</span></div>
+  <div class="hp-row"><span class="hp-k">鼠标滚轮</span><span class="hp-v">上 / 下一部</span></div>
+  <div class="hp-row"><span class="hp-k">单击视频</span><span class="hp-v">暂停 / 播放</span></div>`;
+}
+
+function helpBtnRows() {
+  return `
+  <div class="hp-row"><span class="hp-k">清晰度</span><span class="hp-v">480p / 720p 切换</span></div>
   <div class="hp-row"><span class="hp-k">连播</span><span class="hp-v">播完自动下一部</span></div>
-  <div class="hp-row"><span class="hp-k">‹ ›</span><span class="hp-v">上一部 / 下一部</span></div>
-  <div class="hp-row"><span class="hp-k">分享</span><span class="hp-v">复制链接</span></div>
-</div>
+  <div class="hp-row"><span class="hp-k">‹ › </span><span class="hp-v">上一部 / 下一部</span></div>
+  <div class="hp-row"><span class="hp-k">分享</span><span class="hp-v">复制播放链接</span></div>
+  <div class="hp-row"><span class="hp-k">⚙</span><span class="hp-v">长按倍速 / 快进秒数</span></div>`;
+}
 
-<div class="hp-section">
-  <div class="hp-hd">📋 其他</div>
-  <div class="hp-row"><span class="hp-k">卡片长按</span><span class="hp-v">复制该片链接</span></div>
-  <div class="hp-row"><span class="hp-k">右键卡片</span><span class="hp-v">复制链接（电脑）</span></div>
-  <div class="hp-row"><span class="hp-k">⚙ 设置</span><span class="hp-v">长按倍速 / 快进秒数</span></div>
-</div>
+function helpListRows(touch) {
+  return touch
+    ? `<div class="hp-row"><span class="hp-k">长按卡片</span><span class="hp-v">复制该片链接</span></div>
+       <div class="hp-row"><span class="hp-k">点分享按钮</span><span class="hp-v">系统分享面板</span></div>`
+    : `<div class="hp-row"><span class="hp-k">右键卡片</span><span class="hp-v">复制该片链接</span></div>
+       <div class="hp-row"><span class="hp-k">悬停卡片</span><span class="hp-v">显示复制按钮</span></div>
+       <div class="hp-row"><span class="hp-k">滚轮</span><span class="hp-v">播放器内切上/下一部</span></div>`;
+}
 
-<div class="hp-tip">提示：长按倍速与快进秒数可在 ⚙ 设置中调整</div>
-`;
+/* --- 平台检测 --- */
+function detectPlatform() {
+  const ua = navigator.userAgent || '';
+  const maxTP = navigator.maxTouchPoints || 0;
+  const touch = ('ontouchstart' in window) || maxTP > 0;
+  const hoverable = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  if (/Android/i.test(ua)) return { name: 'Android', touch: true };
+  if (/iPhone|iPod/i.test(ua)) return { name: 'iPhone', touch: true };
+  if (/iPad/i.test(ua) || (navigator.platform === 'MacIntel' && maxTP > 1))
+    return { name: 'iPad', touch: true };
+  if (/Windows/i.test(ua)) return { name: 'Windows', touch: touch && !hoverable };
+  if (/Macintosh|Mac OS X/i.test(ua)) return { name: 'macOS', touch: touch && !hoverable };
+  if (/Linux/i.test(ua)) return { name: 'Linux', touch: touch && !hoverable };
+  return { name: touch && !hoverable ? '触屏设备' : '电脑', touch: touch && !hoverable };
+}
 
 function openHelp() {
   const old = document.getElementById('helpPanel');
   if (old) { old.remove(); return; }
 
+  const pf = detectPlatform();
+  const touch = pf.touch;
+
+  let body = '';
+  if (touch) {
+    /* 手机/平板: 触屏优先, 不再显示键盘与滚轮 */
+    body += '<div class="hp-section"><div class="hp-hd">触屏操作</div>' + helpTouchRows() + '</div>';
+    body += '<div class="hp-section"><div class="hp-hd">播放器按钮</div>' + helpBtnRows() + '</div>';
+    body += '<div class="hp-section"><div class="hp-hd">列表操作</div>' + helpListRows(true) + '</div>';
+  } else {
+    /* 桌面: 键盘优先 */
+    body += '<div class="hp-section"><div class="hp-hd">键盘操作</div>' + helpKeyRows() + '</div>';
+    body += '<div class="hp-section"><div class="hp-hd">鼠标操作</div>' + helpMouseRows() + '</div>';
+    body += '<div class="hp-section"><div class="hp-hd">播放器按钮</div>' + helpBtnRows() + '</div>';
+    body += '<div class="hp-section"><div class="hp-hd">列表操作</div>' + helpListRows(false) + '</div>';
+  }
+
   const box = document.createElement('div');
   box.id = 'helpPanel';
+  box.className = touch ? 'touch-mode' : 'pc-mode';
   box.innerHTML =
     '<div class="help-mask"></div>'
     + '<div class="help-body">'
-    + '<div class="help-hd"><span>操作说明</span><button id="helpClose">✕</button></div>'
-    + '<div class="help-list">' + HELP_HTML + '</div>'
+    + '<div class="help-hd"><span>操作说明<em class="hp-plat">' + pf.name + '</em></span>'
+    + '<button id="helpClose" aria-label="关闭">✕</button></div>'
+    + '<div class="help-list">' + body + '</div>'
+    + '<div class="hp-tip">长按倍速与快进秒数可在 ⚙ 设置中调整</div>'
     + '</div>';
   document.body.appendChild(box);
 
   box.querySelector('#helpClose').onclick = () => box.remove();
   box.querySelector('.help-mask').onclick = () => box.remove();
+
+  /* 下滑关闭 */
+  let sy = 0, dragging = false;
+  const hb = box.querySelector('.help-body');
+  hb.addEventListener('touchstart', (e) => {
+    if (hb.scrollTop > 0) return;
+    sy = e.touches[0].clientY; dragging = true;
+  }, { passive: true });
+  hb.addEventListener('touchmove', (e) => {
+    if (!dragging) return;
+    const dy = e.touches[0].clientY - sy;
+    if (dy > 0) hb.style.transform = 'translateY(' + dy + 'px)';
+  }, { passive: true });
+  hb.addEventListener('touchend', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    const dy = e.changedTouches[0].clientY - sy;
+    hb.style.transform = '';
+    if (dy > 110) box.remove();
+  }, { passive: true });
 }
 
 /* ================= 播放器 ================= */

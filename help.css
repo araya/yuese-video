@@ -1,0 +1,209 @@
+/* ---------- 操作说明(全屏) ---------- */
+#helpPanel {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+}
+
+.help-mask { display: none; }
+
+.help-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #0f0f1a;
+  display: flex;
+  flex-direction: column;
+  animation: helpIn .22s ease;
+  will-change: transform;
+}
+@keyframes helpIn {
+  from { opacity: 0; transform: translateY(18px) scale(.99); }
+  to { opacity: 1; transform: none; }
+}
+
+.help-hd {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 18px 14px;
+  background: #14142a;
+  border-bottom: 1px solid #24243c;
+  flex: 0 0 auto;
+}
+.help-hd span {
+  font-size: 16px;
+  font-weight: 800;
+  color: #fbbf24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  letter-spacing: .3px;
+}
+.hp-plat {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #6b7280;
+  background: #1e1e34;
+  border: 1px solid #2e2e4a;
+  border-radius: 6px;
+  padding: 2px 7px;
+  letter-spacing: 0;
+}
+.help-hd button {
+  background: #26263a;
+  border: 0;
+  color: #9ca3af;
+  font-size: 15px;
+  cursor: pointer;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  transition: .15s;
+}
+.help-hd button:hover { background: #f43f5e; color: #fff; }
+.help-hd button:active { transform: scale(.92); }
+
+.help-list {
+  flex: 1 1 auto;
+  padding: 6px 0 12px;
+}
+
+.hp-section {
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid #1a1a2c;
+}
+.hp-section:last-of-type { border-bottom: 0; }
+
+.hp-hd {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  margin-bottom: 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.hp-hd::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  background: #fbbf24;
+  border-radius: 2px;
+}
+
+.hp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  font-size: 14px;
+  border-bottom: 1px solid #15152a;
+}
+.hp-row:last-child { border-bottom: 0; }
+
+.hp-k {
+  color: #9ca3af;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.hp-v {
+  color: #e5e7eb;
+  text-align: right;
+  font-weight: 500;
+  flex: 0 0 auto;
+}
+
+kbd {
+  background: #20203a;
+  border: 1px solid #35355c;
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, "SF Mono", monospace;
+  color: #d1d5db;
+  min-width: 22px;
+  text-align: center;
+  display: inline-block;
+  line-height: 1.5;
+}
+
+.hp-tip {
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+  font-size: 12px;
+  color: #4b5563;
+  text-align: center;
+  line-height: 1.6;
+  flex: 0 0 auto;
+  border-top: 1px solid #1a1a2c;
+}
+
+/* ---------- 桌面: 居中卡片, 不占满 ---------- */
+@media (min-width: 760px) {
+  #helpPanel {
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 24px;
+    background: rgba(0, 0, 0, .78);
+    backdrop-filter: blur(6px);
+  }
+  .help-mask { display: none; }
+  .help-body {
+    width: 100%;
+    max-width: 620px;
+    height: auto !important;
+    max-height: 86vh;
+    flex: 0 0 auto;
+    margin: 0;
+    border-radius: 18px;
+    border: 1px solid #2a2a44;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .7);
+  }
+  .help-hd { border-radius: 18px 18px 0 0; padding-top: 16px; }
+  .hp-row { font-size: 14.5px; padding: 11px 0; }
+  .hp-section { padding: 18px 24px 12px; }
+  .help-hd { padding-left: 24px; padding-right: 24px; }
+  .hp-tip { padding-left: 24px; padding-right: 24px; }
+}
+
+/* ---------- 平板竖屏: 全屏但留边距 ---------- */
+@media (min-width: 600px) and (max-width: 759px) {
+  .help-body { max-width: 100%; }
+  .hp-row { font-size: 15px; padding: 12px 0; }
+  .hp-section { padding: 18px 22px 12px; }
+}
+
+/* ---------- 手机横屏 ---------- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .help-hd { padding: 8px 14px; }
+  .help-hd span { font-size: 14px; }
+  .hp-section { padding: 10px 14px 6px; }
+  .hp-hd { font-size: 12.5px; margin-bottom: 7px; }
+  .hp-row { font-size: 13px; padding: 6px 0; }
+  .hp-tip { padding: 10px 14px; font-size: 11px; }
+}
+
+/* ---------- 大屏 ---------- */
+@media (min-width: 1440px) {
+  .help-body { max-width: 700px; max-height: 88vh; }
+  .hp-row { font-size: 15px; padding: 12px 0; }
+  kbd { font-size: 13px; padding: 3px 10px; }
+}

@@ -298,39 +298,3 @@ video{flex:1;width:100%;background:#000;object-fit:contain;min-height:0}
 #btnHelp:active, #btnHelpP:active{transform:scale(.94)}
 #btnHelpP{background:#26263a;color:#9ca3af;font-size:12px;padding:7px 10px}
 
-/* ---------- 操作说明面板 ---------- */
-#helpPanel{position:fixed;inset:0;z-index:2147483647;display:flex;
-  align-items:center;justify-content:center;padding:18px}
-.help-mask{position:absolute;inset:0;background:rgba(0,0,0,.75);
-  backdrop-filter:blur(3px)}
-.help-body{position:relative;width:100%;max-width:400px;max-height:84vh;
-  overflow-y:auto;background:#15152a;border:1px solid #2a2a44;
-  border-radius:16px;box-shadow:0 16px 48px rgba(0,0,0,.7);
-  animation:helpIn .2s ease}
-@keyframes helpIn{from{transform:scale(.94);opacity:0}to{transform:none;opacity:1}}
-.help-hd{display:flex;align-items:center;justify-content:space-between;
-  padding:15px 17px;border-bottom:1px solid #22223a;position:sticky;top:0;
-  background:#15152a;z-index:2;border-radius:16px 16px 0 0}
-.help-hd span{font-size:15px;font-weight:700;color:#e5e7eb}
-.help-hd button{background:none;border:0;color:#6b7280;font-size:17px;
-  cursor:pointer;padding:0 4px;line-height:1}
-.help-hd button:hover{color:#f43f5e}
-
-.help-list{padding:4px 0 10px}
-.hp-section{padding:14px 17px 6px;border-bottom:1px solid #1c1c30}
-.hp-section:last-of-type{border-bottom:0}
-.hp-hd{font-size:13px;font-weight:700;color:#fbbf24;margin-bottom:9px}
-.hp-row{display:flex;align-items:center;justify-content:space-between;
-  gap:12px;padding:6px 0;font-size:12.5px}
-.hp-k{color:#9ca3af;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-.hp-v{color:#e5e7eb;text-align:right}
-kbd{background:#20203a;border:1px solid #33335a;border-bottom-width:2px;
-  border-radius:5px;padding:1px 6px;font-size:11px;font-family:ui-monospace,monospace;
-  color:#d1d5db;min-width:18px;text-align:center;display:inline-block}
-.hp-tip{padding:12px 17px 16px;font-size:11px;color:#4b5563;text-align:center;
-  line-height:1.6}
-
-@media (max-width: 359px) {
-  .hp-row{font-size:11.5px;padding:5px 0}
-  .help-body{max-height:88vh}
-}

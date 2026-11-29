@@ -1,0 +1,45 @@
+name: 源站停更确认
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 多次采样
+        run: |
+          pip install --quiet requests pycryptodome
+          python3 - <<'PY'
+          import requests, json, base64, time
+          from Crypto.Cipher import AES
+          from Crypto.Util.Padding import unpad
+          K=b'LqzCOd16vnYhOHTz'
+          H={'User-Agent':'okhttp/4.9.3','Content-Type':'application/x-www-form-urlencoded'}
+          def dec(c):
+              if isinstance(c,dict) and c.get('encrypt')==1:
+                  return json.loads(unpad(AES.new(K,AES.MODE_CBC,K).decrypt(base64.b64decode(c['encryptData'])),16))
+              return c
+          def q():
+              j=requests.post('https://api.yueseglobal.com/videos/index',headers=H,
+                              data={'page':1,'size':3,'sort':'post_date'},timeout=25).json()
+              c=dec(j.get('content'))
+              rows=c.get('data') or []
+              return c.get('total'), [r['video_id'] for r in rows]
+
+          print('=== 采样 1 ===')
+          t1,i1 = q()
+          print('总数', t1, '最新ID', i1)
+
+          time.sleep(20)
+          print('=== 采样 2 (20s 后) ===')
+          t2,i2 = q()
+          print('总数', t2, '最新ID', i2)
+
+          print()
+          print('判定:')
+          if t1 == t2 and i1 == i2:
+              print('  源站无变化 -> 确认停更')
+          else:
+              print('  源站有变化!')
+          PY

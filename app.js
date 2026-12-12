@@ -421,6 +421,91 @@ function renderCards(rows, baseIndex, showTime, showDate) {
 }
 
 
+
+/* ================= 演员合集 ================= */
+let starsData = null;
+
+async function loadStars() {
+  if (starsData !== null) return starsData;
+  try {
+    const r = await fetch('data/stars.json', { cache: 'force-cache' });
+    if (!r.ok) { starsData = false; return false; }
+    starsData = await r.json();
+    return starsData;
+  } catch (e) { starsData = false; return false; }
+}
+
+async function renderStars() {
+  mode = 'stars';
+  curCat = null; pool = null; page = 1;
+  document.getElementById('chips').innerHTML = '';
+  document.getElementById('pager').innerHTML = '';
+  const list = document.getElementById('list');
+  const catbar = document.getElementById('catbar');
+
+  list.innerHTML = '<div class="load">加载演员列表…</div>';
+  const d = await loadStars();
+  if (!d) {
+    list.innerHTML = '<div class="empty">演员数据未生成</div>';
+    return;
+  }
+
+  const arr = Object.values(d).sort((a, b) => b.count - a.count);
+
+  /* 顶部: 按数量筛选 */
+  catbar.innerHTML =
+    '<span class="catnow">' + arr.length + ' 位演员 · ' +
+    arr.reduce((s, x) => s + x.count, 0) + ' 部作品</span>';
+
+  /* 卡片墙 */
+  list.innerHTML = '';
+  const grid = document.createElement('div');
+  grid.className = 'star-grid';
+
+  arr.forEach(st => {
+    const card = document.createElement('div');
+    card.className = 'star-card';
+    const first = st.ids && st.ids.length ? st.items[0] : null;
+    const img = first && first.g ? IMG_HOST + first.g : '';
+    card.innerHTML =
+      '<div class="star-thumb" data-src="' + esc(img) + '">'
+      + '<span class="star-badge">' + st.count + '</span>'
+      + '</div>'
+      + '<div class="star-name">' + esc(st.name) + '</div>';
+    card.onclick = () => openStar(st.name);
+    const th = card.querySelector('.star-thumb');
+    if (th && th.dataset.src) imgObserver.observe(th);
+    grid.appendChild(card);
+  });
+
+  list.appendChild(grid);
+  setTimeout(() => eagerLoad(20), 30);
+  if (!suppressHash && history.replaceState) history.replaceState(null, '', '#stars');
+}
+
+async function openStar(name) {
+  mode = 'star';
+  const d = await loadStars();
+  if (!d || !d[name]) { toast('未找到该演员'); return; }
+  const st = d[name];
+  curCat = null;
+  pool = st.items; poolBase = 'obj'; page = 1;
+  document.getElementById('chips').innerHTML = '';
+  document.getElementById('catbar').innerHTML =
+    '<span class="catnow">' + esc(name) + ' · ' + st.count + ' 部</span>'
+    + '<button class="catclear" id="starBack">返回演员</button>';
+  const b = document.getElementById('starBack');
+  if (b) b.onclick = () => renderStars();
+
+  renderCards(st.items.slice(0, PAGE_SIZE), 0, false);
+  document.getElementById('pager').innerHTML =
+    '<div class="pmeta">' + esc(name) + ' · 共 ' + st.count + ' 部</div>';
+
+  if (!suppressHash && history.replaceState) {
+    history.replaceState(null, '', '#star=' + encodeURIComponent(name));
+  }
+}
+
 /* ================= 每日更新 ================= */
 let dailyCache = null;
 
@@ -580,37 +665,107 @@ function renderCatChips() {
   el.querySelectorAll('.catbtn').forEach(b => { b.onclick = () => openCat(b.dataset.c); });
 }
 
+
+/* ================= 搜索缓存 ================= */
+let searchIndex = null;    // {hash: {kw, total}}
+let searchAll = null;      // {hash: {kw, total, items:[[i,t,d,h,g]]}}
+let searchPending = null;
+
+async function loadSearchIndex() {
+  if (searchIndex !== null) return searchIndex;
+  try {
+    const r = await fetch('data/search_index.json', { cache: 'force-cache' });
+    if (!r.ok) { searchIndex = false; return false; }
+    searchIndex = await r.json();
+    return searchIndex;
+  } catch (e) { searchIndex = false; return false; }
+}
+
+async function loadSearchAll() {
+  if (searchAll !== null) return searchAll;
+  if (!searchPending) {
+    searchPending = (async () => {
+      try {
+        const r = await fetch('data/search_all.json', { cache: 'force-cache' });
+        if (!r.ok) return false;
+        return await r.json();
+      } catch (e) { return false; }
+    })();
+  }
+  searchAll = await searchPending;
+  return searchAll;
+}
+
+/* 按关键词查缓存 */
+async function cachedSearch(kw) {
+  const idx = await loadSearchIndex();
+  if (!idx) return null;
+  let hash = null;
+  for (const h in idx) {
+    if (idx[h] && idx[h].kw === kw) { hash = h; break; }
+  }
+  if (!hash) return null;
+
+  const all = await loadSearchAll();
+  if (!all || !all[hash]) return null;
+  const v = all[hash];
+  const items = (v.items || []).map(x => ({
+    i: x[0], t: x[1], d: x[2], h: x[3], g: x[4]
+  }));
+  return { total: v.total, data: items, from: 'cache' };
+}
+
+/* 本地索引搜索(171,118 条标题) */
+async function localSearch(kw) {
+  const key = kw.toLowerCase();
+  const hits = [];
+  for (let ci = 0; ci < IDX.chunks; ci++) {
+    const rows = await chunk(ci);
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].t.toLowerCase().indexOf(key) >= 0) hits.push(rows[i]);
+      if (hits.length >= 800) return hits;
+    }
+  }
+  return hits;
+}
+
 /* ================= 搜索 ================= */
 async function doSearch(kw) {
   mode = 'search';
   curCat = null;
   document.getElementById('catbar').innerHTML = '';
   document.getElementById('pager').innerHTML = '';
-  const key = kw.toLowerCase();
   const list = document.getElementById('list');
+
   if (/^\d{4,}$/.test(kw)) { play(+kw, '视频 #' + kw); return; }
 
-  list.innerHTML = '<div class="load">搜索中…<div id="sprog" style="font-size:12px;color:#6b7280;margin-top:8px"></div></div>';
-  const hits = [];
+  list.innerHTML = '<div class="load">搜索中…</div>';
   const t0 = performance.now();
-  for (let ci = 0; ci < IDX.chunks; ci++) {
-    const rows = await chunk(ci);
-    for (let i = 0; i < rows.length; i++) {
-      if (rows[i].t.toLowerCase().indexOf(key) >= 0) hits.push(rows[i]);
-    }
-    const pg = document.getElementById('sprog');
-    if (pg && ci % 5 === 0) pg.textContent = '已扫描 ' + ci + '/' + IDX.chunks + ' 片 · 命中 ' + hits.length;
-    if (hits.length >= 800) break;
-  }
-  const ms = Math.round(performance.now() - t0);
+
+  /* 1. 本地索引(最快, 171,118 条全在本地) */
+  const hits = await localSearch(kw);
   if (hits.length) {
+    const ms = Math.round(performance.now() - t0);
     pool = hits; poolBase = 'obj'; page = 1;
     renderCards(hits.slice(0, PAGE_SIZE), 0, false);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
-      '<div class="pmeta">「' + esc(kw) + '」命中 ' + hits.length + ' 部 · ' + ms + 'ms</div>');
+      '<div class="pmeta">「' + esc(kw) + '」本地命中 ' + hits.length + ' 部 · ' + ms + 'ms</div>');
     return;
   }
-  list.innerHTML = '<div class="load">本地无结果，转在线搜索…</div>';
+
+  /* 2. 搜索缓存(预抓的 500+ 关键词) */
+  const cached = await cachedSearch(kw);
+  if (cached && cached.data && cached.data.length) {
+    const ms = Math.round(performance.now() - t0);
+    pool = cached.data; poolBase = 'obj'; page = 1;
+    renderCards(cached.data.slice(0, PAGE_SIZE), 0, false);
+    document.getElementById('pager').insertAdjacentHTML('beforeend',
+      '<div class="pmeta">「' + esc(kw) + '」缓存命中 ' + cached.data.length
+      + ' 部 / 共 ' + (cached.total || cached.data.length) + ' 部 · ' + ms + 'ms</div>');
+    return;
+  }
+
+  /* 3. 线上搜索(最后兜底) */
   const r = await api('videos/search', { keyword: kw, page: 1, size: 100 });
   const rows = ((r.content || {}).data || []).map(x => ({
     i: x.video_id, t: x.title, d: x.duration, h: x.is_hd,
@@ -620,7 +775,7 @@ async function doSearch(kw) {
     pool = rows; poolBase = 'obj'; page = 1;
     renderCards(rows.slice(0, PAGE_SIZE), 0, false);
     document.getElementById('pager').insertAdjacentHTML('beforeend',
-      '<div class="pmeta">在线命中 ' + rows.length + ' 部</div>');
+      '<div class="pmeta">「' + esc(kw) + '」在线命中 ' + rows.length + ' 部</div>');
   } else {
     list.innerHTML = '<div class="empty">没有找到「' + esc(kw) + '」</div>';
   }
@@ -1650,6 +1805,9 @@ async function handleHash() {
   m = h.match(/recent(?:=(\d+))?/);
   if (m) { await renderRecent(+(m[1] || 0)); return; }
   if (/history/.test(h)) { mode = 'history'; await renderHistory(); return; }
+  m = h.match(/star=([^&]+)/);
+  if (m) { await openStar(decodeURIComponent(m[1])); return; }
+  if (/stars/.test(h)) { await renderStars(); return; }
   if (/random/.test(h)) { await renderRandom(); return; }
   m = h.match(/page=(\d+)/); if (m) { await gotoPage(+m[1]); return; }
   m = h.match(/q=([^&]+)/);
@@ -1685,6 +1843,7 @@ async function boot() {
 
     if (mode === 'latest') await gotoPage(1);
     else if (mode === 'recent') await renderRecent(0);
+    else if (mode === 'stars') await renderStars();
     else if (mode === 'random') await renderRandom();
     else if (mode === 'history') await renderHistory();
     else if (mode === 'tags') {
@@ -1741,7 +1900,7 @@ async function boot() {
   if (hbp) hbp.onclick = function () { openHelp(); };
   if (typeof applySettings === 'function') applySettings();
 
-  if (location.hash && /play=|page=|cat=|q=|history|random|recent/.test(location.hash)) await handleHash();
+  if (location.hash && /play=|page=|cat=|q=|history|random|recent|star/.test(location.hash)) await handleHash();
   else await gotoPage(1);
 }
 
